@@ -573,6 +573,13 @@ class Mailhouse_Subscribers {
 
 		self::cancel_queued( (int) $subscriber->id );
 
+		// Leaving from an email -- its link, the inbox's own button, or a
+		// spam report -- is put down to the last email they were sent, so
+		// each email's report can say how many it lost.
+		if ( in_array( $source, array( 'link', 'one_click', 'provider', 'complaint', 'central_link' ), true ) ) {
+			Mailhouse_Queue::note_unsubscribe( (int) $subscriber->id );
+		}
+
 		/**
 		 * Fires when somebody leaves the list.
 		 *
@@ -606,7 +613,13 @@ class Mailhouse_Subscribers {
 			return false;
 		}
 
-		self::update( (int) $subscriber->id, array( 'status' => 'bounced' ) );
+		self::update(
+			(int) $subscriber->id,
+			array(
+				'status'     => 'bounced',
+				'bounced_at' => mailhouse_now(),
+			)
+		);
 		self::cancel_queued( (int) $subscriber->id );
 
 		/**

@@ -29,6 +29,9 @@ class Mailhouse_Queue {
 		add_action( 'wp_ajax_nopriv_mailhouse_run_queue', array( __CLASS__, 'ajax_process' ) );
 		add_action( 'wp_ajax_mailhouse_run_queue', array( __CLASS__, 'ajax_process' ) );
 
+		// What a provider says of one of this site's own messages, beside it.
+		add_action( 'mailhouse_webhook_event', array( __CLASS__, 'note_report' ), 10, 1 );
+
 		if ( is_admin() ) {
 			add_action( 'admin_post_mailhouse_send_campaign', array( $this, 'handle_send' ) );
 			add_action( 'admin_post_mailhouse_pause_campaign', array( $this, 'handle_pause' ) );
@@ -771,6 +774,95 @@ class Mailhouse_Queue {
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
 		return (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table} WHERE status IN ('pending', 'sending')" );
+	}
+
+	/**
+	 * How long after an email an unsubscribe is still put down to it: thirty days, in seconds.
+	 */
+	const UNSUBSCRIBE_WINDOW = 2592000;
+
+	/**
+	 * Put an unsubscribe down to the last email the subscriber was sent.
+	 *
+	 * The unsubscribe link names the person, not the email, so this is the
+	 * email they most probably left from: the newest one sent to them in the
+	 * last thirty days. Nothing is marked when there is none.
+	 *
+	 * @param int $subscriber_id Subscriber id.
+	 * @return bool Whether an email was marked.
+	 */
+	public static function note_unsubscribe( $subscriber_id ) {
+		global $wpdb;
+
+		$table = self::table();
+		$since = gmdate( 'Y-m-d H:i:s', time() - self::UNSUBSCRIBE_WINDOW );
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$id = (int) $wpdb->get_var( $wpdb->prepare( "SELECT id FROM {$table} WHERE subscriber_id = %d AND sent_at >= %s ORDER BY sent_at DESC, id DESC LIMIT 1", (int) $subscriber_id, $since ) );
+
+		if ( ! $id ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		return (bool) $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET unsubscribed_at = %s WHERE id = %d AND unsubscribed_at IS NULL", mailhouse_now(), $id ) );
+	}
+
+	/**
+	 * Write a provider's bounce or complaint beside the message it is about.
+	 *
+	 * For this site's own campaigns. Messages of a Mailhouse Central campaign
+	 * are written by Mailhouse_Central_Delivery, which also owes the centre
+	 * an answer, and are left alone here. Matched by the provider's id for
+	 * the message, and only when the address agrees: a report without one is
+	 * about no message in particular.
+	 *
+	 * @param array $event A normalised webhook event.
+	 * @return bool Whether anything was written.
+	 */
+	public static function note_report( $event ) {
+		global $wpdb;
+
+		if ( ! is_array( $event ) || empty( $event['message_id'] ) || ! is_string( $event['message_id'] ) ) {
+			return false;
+		}
+
+		$type = isset( $event['type'] ) ? (string) $event['type'] : '';
+
+		if ( ! in_array( $type, array( 'hard', 'soft', 'complaint' ), true ) ) {
+			return false;
+		}
+
+		$table = self::table();
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$row = $wpdb->get_row( $wpdb->prepare( "SELECT id, email FROM {$table} WHERE provider_message_id = %s AND remote_job_id IS NULL AND status = 'sent' ORDER BY id DESC LIMIT 1", substr( $event['message_id'], 0, 191 ) ) );
+
+		if ( ! $row ) {
+			return false;
+		}
+
+		$named = isset( $event['email'] ) ? mailhouse_clean_email( $event['email'] ) : '';
+
+		if ( '' !== (string) $row->email && '' !== $named && strtolower( (string) $row->email ) !== $named ) {
+			return false;
+		}
+
+		$when = isset( $event['occurred_at'] ) ? (int) $event['occurred_at'] : 0;
+		$when = gmdate( 'Y-m-d H:i:s', $when > 0 && $when <= time() ? $when : time() );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		if ( 'complaint' === $type ) {
+			$done = $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET complained_at = %s WHERE id = %d AND complained_at IS NULL", $when, (int) $row->id ) );
+		} else {
+			// A bounce that will not pass replaces one that might; nothing replaces it.
+			$unless = 'hard' === $type ? "( bounce_class IS NULL OR bounce_class <> 'hard' )" : 'bounced_at IS NULL';
+			$reason = isset( $event['reason'] ) ? substr( Mailhouse_Log::redact( (string) $event['reason'] ), 0, 300 ) : '';
+			$done   = $wpdb->query( $wpdb->prepare( "UPDATE {$table} SET bounced_at = %s, bounce_class = %s, bounce_reason = NULLIF(%s, '') WHERE id = %d AND {$unless}", $when, $type, $reason, (int) $row->id ) );
+		}
+		// phpcs:enable
+
+		return (bool) $done;
 	}
 
 	/**

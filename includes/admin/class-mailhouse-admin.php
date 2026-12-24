@@ -41,6 +41,20 @@ class Mailhouse_Admin {
 	protected $log;
 
 	/**
+	 * The dashboard.
+	 *
+	 * @var Mailhouse_Dashboard
+	 */
+	protected $dashboard;
+
+	/**
+	 * An email's report.
+	 *
+	 * @var Mailhouse_Report_Screen
+	 */
+	protected $report;
+
+	/**
 	 * Register the hooks.
 	 */
 	public function __construct() {
@@ -52,7 +66,15 @@ class Mailhouse_Admin {
 		$this->subscribers = new Mailhouse_Subscribers_Screen();
 		$this->log         = new Mailhouse_Log_Screen();
 
+		$this->dashboard = new Mailhouse_Dashboard();
+		$this->report    = new Mailhouse_Report_Screen();
+
 		add_action( 'admin_menu', array( $this, 'menu' ) );
+		add_action( 'admin_menu', array( $this, 'order_menu' ), 999 );
+		add_action( 'admin_init', array( $this, 'redirect_moved' ), 20 );
+		add_filter( 'parent_file', array( $this, 'parent_menu' ) );
+		add_filter( 'submenu_file', array( $this, 'highlight_menu' ) );
+		add_filter( 'admin_title', array( $this, 'hidden_page_title' ), 10, 2 );
 		add_action( 'admin_enqueue_scripts', array( $this, 'assets' ) );
 		add_action( 'admin_notices', array( $this, 'notices' ) );
 		add_filter( 'plugin_action_links_' . MAILHOUSE_BASENAME, array( $this, 'action_links' ) );
@@ -81,10 +103,198 @@ class Mailhouse_Admin {
 
 		add_submenu_page( 'mailhouse', __( 'Dashboard', 'mailhouse' ), __( 'Dashboard', 'mailhouse' ), $cap, 'mailhouse', array( $this, 'dashboard' ) );
 		add_submenu_page( 'mailhouse', __( 'Subscribers', 'mailhouse' ), __( 'Subscribers', 'mailhouse' ), $cap, 'mailhouse-subscribers', array( $this, 'subscribers' ) );
-		add_submenu_page( 'mailhouse', __( 'Tags', 'mailhouse' ), __( 'Tags', 'mailhouse' ), $cap, 'mailhouse-tags', array( $this, 'tags' ) );
 		add_submenu_page( 'mailhouse', __( 'Email log', 'mailhouse' ), __( 'Email log', 'mailhouse' ), $cap, 'mailhouse-log', array( $this, 'log' ) );
 		add_submenu_page( 'mailhouse', __( 'Settings', 'mailhouse' ), __( 'Settings', 'mailhouse' ), $cap, 'mailhouse-settings', array( $this->settings, 'render' ) );
-		add_submenu_page( 'mailhouse', __( 'Tools', 'mailhouse' ), __( 'Tools', 'mailhouse' ), $cap, 'mailhouse-tools', array( $this->tools, 'render' ) );
+
+		// Pages with an address but no menu item: an email's report, which
+		// belongs under Emails, and the Tags and Tools screens from before
+		// 1.8.0, which are tabs now. Their old addresses are bookmarked and
+		// written into guides, so they still answer -- with a redirect.
+		//
+		// An empty parent is how WordPress registers a page with no menu
+		// item. Removing an item from the menu after adding it instead
+		// leaves its page answering "not allowed".
+		add_submenu_page( '', __( 'Email report', 'mailhouse' ), __( 'Email report', 'mailhouse' ), $cap, Mailhouse_Report_Screen::PAGE, array( $this, 'report' ) );
+		add_submenu_page( '', __( 'Tags', 'mailhouse' ), __( 'Tags', 'mailhouse' ), $cap, 'mailhouse-tags', array( $this, 'tags' ) );
+		add_submenu_page( '', __( 'Tools', 'mailhouse' ), __( 'Tools', 'mailhouse' ), $cap, 'mailhouse-tools', array( $this->tools, 'render' ) );
+	}
+
+	/**
+	 * Keep the Mailhouse menu open on the pages that have no item in it.
+	 *
+	 * WordPress works the parent out once more after this filter, from the
+	 * menu, and would find these pages under the empty parent they were
+	 * registered with. This runs just before the menu is printed and long
+	 * after the page's permission was checked, so our own entries are taken
+	 * out of that empty parent here; nothing else's is touched.
+	 *
+	 * @param string $parent_file The current top-level menu item.
+	 * @return string
+	 */
+	public function parent_menu( $parent_file ) {
+		global $plugin_page, $submenu;
+
+		if ( ! in_array( $plugin_page, self::HIDDEN_PAGES, true ) ) {
+			return $parent_file;
+		}
+
+		if ( isset( $submenu[''] ) && is_array( $submenu[''] ) ) {
+			foreach ( $submenu[''] as $key => $item ) {
+				if ( isset( $item[2] ) && in_array( $item[2], self::HIDDEN_PAGES, true ) ) {
+					unset( $submenu[''][ $key ] );
+				}
+			}
+		}
+
+		return 'mailhouse';
+	}
+
+	/**
+	 * The submenu as it should read: five items, in the order the work goes.
+	 *
+	 * Runs after everything else has added to the menu. Emails is added by
+	 * WordPress itself, for the post type, wherever its hook happened to run.
+	 *
+	 * @return void
+	 */
+	public function order_menu() {
+		global $submenu;
+
+		if ( empty( $submenu['mailhouse'] ) || ! is_array( $submenu['mailhouse'] ) ) {
+			return;
+		}
+
+		$order = array_flip( self::menu_order() );
+		$items = array_values( $submenu['mailhouse'] );
+		$at    = array_flip( array_keys( $items ) );
+
+		// Anything another plugin added keeps its place, after ours.
+		uksort(
+			$items,
+			static function ( $a, $b ) use ( $items, $order, $at ) {
+				$x = isset( $order[ $items[ $a ][2] ] ) ? $order[ $items[ $a ][2] ] : 100 + $at[ $a ];
+				$y = isset( $order[ $items[ $b ][2] ] ) ? $order[ $items[ $b ][2] ] : 100 + $at[ $b ];
+
+				return $x - $y;
+			}
+		);
+
+		// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- reordering our own submenu.
+		$submenu['mailhouse'] = array_values( $items );
+	}
+
+	/**
+	 * Pages registered without a menu item.
+	 */
+	const HIDDEN_PAGES = array( 'mailhouse-report', 'mailhouse-tags', 'mailhouse-tools' );
+
+	/**
+	 * The slugs of the menu items, in order.
+	 *
+	 * @return string[]
+	 */
+	public static function menu_order() {
+		return array(
+			'mailhouse',
+			'edit.php?post_type=' . Mailhouse_Emails::POST_TYPE,
+			'mailhouse-subscribers',
+			'mailhouse-log',
+			'mailhouse-settings',
+		);
+	}
+
+	/**
+	 * Where an address from before 1.8.0 lives now, or '' if it has not
+	 * moved.
+	 *
+	 * @param array $query The request's query arguments.
+	 * @return string
+	 */
+	public static function moved_url( $query ) {
+		$page = isset( $query['page'] ) ? sanitize_key( (string) $query['page'] ) : '';
+		$map  = array(
+			'mailhouse-tags'  => array( 'subscribers', 'tags' ),
+			'mailhouse-tools' => array( 'settings', 'tools' ),
+		);
+
+		if ( ! isset( $map[ $page ] ) ) {
+			return '';
+		}
+
+		// Everything else the old address carried -- a notice to show, the
+		// tag being edited -- comes along. Keys and values are cleaned the
+		// way add_query_arg() expects; anything that is not a plain value
+		// is dropped.
+		$keep = array();
+
+		foreach ( $query as $key => $value ) {
+			if ( 'page' === $key || 'tab' === $key || ! is_scalar( $value ) ) {
+				continue;
+			}
+
+			$keep[ sanitize_key( (string) $key ) ] = rawurlencode( sanitize_text_field( (string) $value ) );
+		}
+
+		return mailhouse_admin_url( $map[ $page ][0], array_merge( array( 'tab' => $map[ $page ][1] ), $keep ) );
+	}
+
+	/**
+	 * Send a request for an old address to where the screen is now.
+	 *
+	 * Runs late on admin_init, after the screens have had their chance to
+	 * act on a request -- deleting a tag from an old link still works -- and
+	 * only for plain page views.
+	 *
+	 * @return void
+	 */
+	public function redirect_moved() {
+		if ( ! isset( $_SERVER['REQUEST_METHOD'] ) || 'GET' !== $_SERVER['REQUEST_METHOD'] || wp_doing_ajax() ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- only reads where to go.
+		$url = self::moved_url( wp_unslash( $_GET ) );
+
+		if ( '' === $url || ! mailhouse_can_manage() ) {
+			return;
+		}
+
+		wp_safe_redirect( $url, 301 );
+		exit;
+	}
+
+	/**
+	 * Keep Emails lit in the menu while an email's report is open.
+	 *
+	 * @param string|null $submenu_file The current submenu item.
+	 * @return string|null
+	 */
+	public function highlight_menu( $submenu_file ) {
+		global $plugin_page;
+
+		if ( Mailhouse_Report_Screen::PAGE === $plugin_page ) {
+			return 'edit.php?post_type=' . Mailhouse_Emails::POST_TYPE;
+		}
+
+		return $submenu_file;
+	}
+
+	/**
+	 * The title in the browser tab for the pages with no menu item, which
+	 * WordPress would otherwise leave blank.
+	 *
+	 * @param string $admin_title The full title.
+	 * @param string $title       The page's own title.
+	 * @return string
+	 */
+	public function hidden_page_title( $admin_title, $title ) {
+		global $plugin_page;
+
+		if ( Mailhouse_Report_Screen::PAGE === $plugin_page && '' === (string) $title ) {
+			return __( 'Email report', 'mailhouse' ) . ' ' . $admin_title;
+		}
+
+		return $admin_title;
 	}
 
 	/**
@@ -118,6 +328,9 @@ class Mailhouse_Admin {
 				'failed'  => __( 'Could not reach the site. Try again.', 'mailhouse' ),
 				'logo'    => __( 'Choose a logo', 'mailhouse' ),
 				'useLogo' => __( 'Use this image', 'mailhouse' ),
+				/* translators: %s: chart title. */
+				'chart'   => __( '%s. Use the left and right arrow keys to read each period.', 'mailhouse' ),
+				'locale'  => str_replace( '_', '-', determine_locale() ),
 			)
 		);
 	}
@@ -257,135 +470,16 @@ class Mailhouse_Admin {
 	 * @return void
 	 */
 	public function dashboard() {
-		$counts   = Mailhouse_Subscribers::counts();
-		$log      = Mailhouse_Log::stats( 7 );
-		$provider = Mailhouse_Mailer::provider();
-		$pending  = Mailhouse_Queue::pending_count();
+		$this->dashboard->render();
+	}
 
-		$recent = get_posts(
-			array(
-				'post_type'      => Mailhouse_Emails::POST_TYPE,
-				'posts_per_page' => 5,
-				'post_status'    => array( 'publish', 'draft' ),
-			)
-		);
-
-		?>
-		<div class="wrap mailhouse">
-			<h1><?php esc_html_e( 'Mailhouse', 'mailhouse' ); ?></h1>
-
-			<div class="mailhouse-cards">
-				<div class="mailhouse-card">
-					<h2><?php esc_html_e( 'Subscribers', 'mailhouse' ); ?></h2>
-					<p class="mailhouse-figure"><?php echo esc_html( number_format_i18n( $counts['subscribed'] ) ); ?></p>
-					<p class="description">
-						<?php
-						printf(
-							/* translators: 1: pending count, 2: unsubscribed count. */
-							esc_html__( '%1$s pending, %2$s unsubscribed', 'mailhouse' ),
-							esc_html( number_format_i18n( $counts['pending'] ) ),
-							esc_html( number_format_i18n( $counts['unsubscribed'] ) )
-						);
-						?>
-					</p>
-					<p><a class="button" href="<?php echo esc_url( mailhouse_admin_url( 'subscribers' ) ); ?>"><?php esc_html_e( 'Manage the list', 'mailhouse' ); ?></a></p>
-				</div>
-
-				<div class="mailhouse-card">
-					<h2><?php esc_html_e( 'Delivery', 'mailhouse' ); ?></h2>
-					<p class="mailhouse-figure"><?php echo esc_html( $provider ? $provider->label() : __( 'Not set', 'mailhouse' ) ); ?></p>
-					<p class="description">
-						<?php if ( Mailhouse_Mailer::is_ready() && 'php' !== mailhouse_option( 'mailer' ) ) : ?>
-							<span class="mailhouse-ok">&#10003;</span> <?php esc_html_e( 'Configured', 'mailhouse' ); ?>
-						<?php else : ?>
-							<span class="mailhouse-warn">!</span> <?php esc_html_e( 'Needs setting up', 'mailhouse' ); ?>
-						<?php endif; ?>
-					</p>
-					<p><a class="button" href="<?php echo esc_url( mailhouse_admin_url( 'settings' ) ); ?>"><?php esc_html_e( 'Delivery settings', 'mailhouse' ); ?></a></p>
-				</div>
-
-				<div class="mailhouse-card">
-					<h2><?php esc_html_e( 'Last 7 days', 'mailhouse' ); ?></h2>
-					<p class="mailhouse-figure"><?php echo esc_html( number_format_i18n( $log['sent'] ) ); ?></p>
-					<p class="description">
-						<?php
-						printf(
-							/* translators: 1: number of failures, 2: number of bounces. */
-							esc_html__( '%1$s failed, %2$s bounced', 'mailhouse' ),
-							esc_html( number_format_i18n( $log['failed'] ) ),
-							esc_html( number_format_i18n( $log['bounced'] + $log['complaint'] ) )
-						);
-						?>
-					</p>
-					<p><a class="button" href="<?php echo esc_url( mailhouse_admin_url( 'log' ) ); ?>"><?php esc_html_e( 'Open the log', 'mailhouse' ); ?></a></p>
-				</div>
-
-				<div class="mailhouse-card">
-					<h2><?php esc_html_e( 'Queue', 'mailhouse' ); ?></h2>
-					<p class="mailhouse-figure"><?php echo esc_html( number_format_i18n( $pending ) ); ?></p>
-					<p class="description">
-						<?php
-						$next = wp_next_scheduled( 'mailhouse_process_queue' );
-
-						if ( $next ) {
-							printf(
-								/* translators: %s: relative time. */
-								esc_html__( 'Next run in %s', 'mailhouse' ),
-								esc_html( human_time_diff( time(), $next ) )
-							);
-						} else {
-							esc_html_e( 'No run scheduled', 'mailhouse' );
-						}
-						?>
-					</p>
-					<p><a class="button" href="<?php echo esc_url( admin_url( 'edit.php?post_type=' . Mailhouse_Emails::POST_TYPE ) ); ?>"><?php esc_html_e( 'Emails', 'mailhouse' ); ?></a></p>
-				</div>
-			</div>
-
-			<div class="mailhouse-columns">
-				<div class="mailhouse-panel">
-					<h2><?php esc_html_e( 'Recent emails', 'mailhouse' ); ?></h2>
-					<?php if ( $recent ) : ?>
-						<table class="widefat striped">
-							<tbody>
-								<?php foreach ( $recent as $email ) : ?>
-									<tr>
-										<td><a href="<?php echo esc_url( (string) get_edit_post_link( $email->ID ) ); ?>"><?php echo esc_html( get_the_title( $email ) ); ?></a></td>
-										<td><?php echo esc_html( Mailhouse_Emails::status_label( $email ) ); ?></td>
-										<td><?php echo esc_html( mailhouse_date( get_post_time( 'Y-m-d H:i:s', true, $email ) ) ); ?></td>
-									</tr>
-								<?php endforeach; ?>
-							</tbody>
-						</table>
-					<?php else : ?>
-						<p><?php esc_html_e( 'Nothing yet.', 'mailhouse' ); ?></p>
-					<?php endif; ?>
-					<p>
-						<a class="button button-primary" href="<?php echo esc_url( admin_url( 'post-new.php?post_type=' . Mailhouse_Emails::POST_TYPE ) ); ?>">
-							<?php esc_html_e( 'Write an email', 'mailhouse' ); ?>
-						</a>
-					</p>
-				</div>
-
-				<div class="mailhouse-panel">
-					<h2><?php esc_html_e( 'Send a test', 'mailhouse' ); ?></h2>
-					<p class="description"><?php esc_html_e( 'Sends a plain message through the configured transport and reports exactly what came back.', 'mailhouse' ); ?></p>
-					<p>
-						<input type="email" id="mailhouse-test" class="regular-text" value="<?php echo esc_attr( wp_get_current_user()->user_email ); ?>" />
-						<button type="button" class="button" id="mailhouse-send-test" data-nonce="<?php echo esc_attr( wp_create_nonce( 'mailhouse_test_email' ) ); ?>">
-							<?php esc_html_e( 'Send test', 'mailhouse' ); ?>
-						</button>
-					</p>
-					<div class="mailhouse-test-result"></div>
-
-					<h2><?php esc_html_e( 'Add a form', 'mailhouse' ); ?></h2>
-					<p class="description"><?php esc_html_e( 'Paste this shortcode into any post, page or widget. There is a Newsletter form block too.', 'mailhouse' ); ?></p>
-					<p><code>[mailhouse_form]</code></p>
-					<p><code>[mailhouse_form title="Stay in touch" name="first" tags="weekly"]</code></p>
-				</div>
-			</div>
-		</div>
-		<?php
+	/**
+	 * An email's report.
+	 *
+	 * @return void
+	 */
+	public function report() {
+		$this->report->render();
 	}
 
 	/**

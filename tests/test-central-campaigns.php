@@ -1054,7 +1054,7 @@ check( 'and holds nowhere an address could be', ! array_intersect( array( 'email
 check( 'an execution can be written down only once', (bool) $wpdb->get_var( "SHOW INDEX FROM {$remote_table} WHERE Key_name = 'execution_id' AND Non_unique = 0" ) ); // phpcs:ignore WordPress.DB
 check( 'the queue records when a message was handed to the transport', in_array( 'attempt_started_at', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$queue_table}" ), true ) ); // phpcs:ignore WordPress.DB
 check( 'a job id can be in the queue only once', (bool) $wpdb->get_var( "SHOW INDEX FROM {$queue_table} WHERE Key_name = 'remote_job' AND Non_unique = 0" ) ); // phpcs:ignore WordPress.DB
-check( 'the schema version is 1.7.1', '1.7.1' === Mailhouse_Install::DB_VERSION && '1.7.1' === get_option( 'mailhouse_db_version' ) );
+check( 'the schema version is 1.8.0', '1.8.0' === Mailhouse_Install::DB_VERSION && '1.8.0' === get_option( 'mailhouse_db_version' ) );
 check( 'uninstalling removes the table with the others', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-mailhouse-install.php' ), "array( 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' )" ) ); // phpcs:ignore
 
 // ---------------------------------------------------------------------------
@@ -2967,7 +2967,10 @@ mhc_provider_says( 'delivered', $emails_d[ $seven[5] ], 'sg-this-sites-own' );
 mhc_provider_says( 'bounce', $emails_d[ $seven[5] ], 'sg-this-sites-own', array( 'type' => 'blocked' ) );
 // phpcs:ignore WordPress.DB
 $kept = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM {$queue_table} WHERE id = %d", $own ) );
-check( 'a message of one of this site’s own campaigns is left exactly as it was', $kept && null === $kept->delivered_at && null === $kept->bounced_at && 0 === (int) $kept->reported );
+check( 'a message of one of this site’s own campaigns is nothing the centre is owed, and is not marked delivered', $kept && null === $kept->delivered_at && 0 === (int) $kept->reported );
+// Since 1.8.0 the site writes its own bounces beside its own messages, for
+// its own reports: that is Mailhouse_Queue::note_report(), not the centre's.
+check( 'its bounce is written beside it for this site’s own report', $kept && null !== $kept->bounced_at && 'soft' === $kept->bounce_class );
 // phpcs:ignore WordPress.DB
 $wpdb->delete( $queue_table, array( 'id' => $own ) );
 // The soft bounce counted against the address, as it always did: put it back.
