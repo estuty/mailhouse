@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.7.0
+Stable tag: 1.7.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -125,7 +125,7 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= 1.7.1 (unreleased) =
+= 1.7.1 =
 Security fixes. Two need something from the site owner: read the first two.
 
 * Changed: Mailgun, Resend and SendGrid bounce reports must now be signed.
