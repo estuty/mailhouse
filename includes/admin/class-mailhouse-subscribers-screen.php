@@ -218,15 +218,18 @@ class Mailhouse_Subscribers_Screen {
 			return;
 		}
 
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( isset( $_GET['tab'] ) && 'tags' === sanitize_key( wp_unslash( $_GET['tab'] ) ) ) {
+			$this->render_tags();
+			return;
+		}
+
 		$table = new Mailhouse_Subscribers_Table();
 		$table->prepare_items();
 
 		?>
 		<div class="wrap mailhouse">
-			<h1 class="wp-heading-inline"><?php esc_html_e( 'Subscribers', 'mailhouse' ); ?></h1>
-			<a href="<?php echo esc_url( mailhouse_admin_url( 'subscribers', array( 'action' => 'edit' ) ) ); ?>" class="page-title-action"><?php esc_html_e( 'Add subscriber', 'mailhouse' ); ?></a>
-			<a href="<?php echo esc_url( mailhouse_admin_url( 'tools' ) ); ?>" class="page-title-action"><?php esc_html_e( 'Import / export', 'mailhouse' ); ?></a>
-			<hr class="wp-header-end" />
+			<?php $this->header( 'subscribers' ); ?>
 
 			<?php $this->notice(); ?>
 
@@ -247,6 +250,32 @@ class Mailhouse_Subscribers_Screen {
 				<?php $table->display(); ?>
 			</form>
 		</div>
+		<?php
+	}
+
+	/**
+	 * The heading and the tabs shared by the Subscribers and Tags views.
+	 *
+	 * @param string $current subscribers or tags.
+	 * @return void
+	 */
+	protected function header( $current ) {
+		$tabs = array(
+			'subscribers' => array( __( 'Subscribers', 'mailhouse' ), mailhouse_admin_url( 'subscribers' ) ),
+			'tags'        => array( __( 'Tags', 'mailhouse' ), mailhouse_admin_url( 'tags' ) ),
+		);
+
+		?>
+		<h1 class="wp-heading-inline"><?php esc_html_e( 'Subscribers', 'mailhouse' ); ?></h1>
+		<a href="<?php echo esc_url( mailhouse_admin_url( 'subscribers', array( 'action' => 'edit' ) ) ); ?>" class="page-title-action"><?php esc_html_e( 'Add subscriber', 'mailhouse' ); ?></a>
+		<a href="<?php echo esc_url( mailhouse_admin_url( 'tools' ) ); ?>" class="page-title-action"><?php esc_html_e( 'Import / export', 'mailhouse' ); ?></a>
+		<hr class="wp-header-end" />
+
+		<nav class="nav-tab-wrapper" aria-label="<?php esc_attr_e( 'Subscribers and tags', 'mailhouse' ); ?>">
+			<?php foreach ( $tabs as $key => $tab ) : ?>
+				<a href="<?php echo esc_url( $tab[1] ); ?>" class="nav-tab <?php echo $key === $current ? 'nav-tab-active' : ''; ?>" <?php echo $key === $current ? 'aria-current="page"' : ''; ?>><?php echo esc_html( $tab[0] ); ?></a>
+			<?php endforeach; ?>
+		</nav>
 		<?php
 	}
 
@@ -346,8 +375,139 @@ class Mailhouse_Subscribers_Screen {
 
 				<?php submit_button( $subscriber ? __( 'Save subscriber', 'mailhouse' ) : __( 'Add subscriber', 'mailhouse' ) ); ?>
 			</form>
+
+			<?php
+			if ( $subscriber ) {
+				$this->render_history( $subscriber );
+			}
+			?>
 		</div>
 		<?php
+	}
+
+	/**
+	 * What a subscriber has been sent, and what they did with it.
+	 *
+	 * @param object $subscriber Subscriber row.
+	 * @return void
+	 */
+	protected function render_history( $subscriber ) {
+		$history = Mailhouse_Stats::subscriber_history( (int) $subscriber->id );
+		$opens   = Mailhouse_Stats::tracking( 'opens' );
+		$clicks  = Mailhouse_Stats::tracking( 'clicks' );
+
+		?>
+		<section class="mailhouse-panel mailhouse-history" aria-labelledby="mailhouse-history-title">
+			<h2 id="mailhouse-history-title"><?php esc_html_e( 'Emails sent to them', 'mailhouse' ); ?></h2>
+
+			<div class="mailhouse-cards mailhouse-figures">
+				<div class="mailhouse-card mailhouse-figure-card">
+					<h3><?php esc_html_e( 'Sent', 'mailhouse' ); ?></h3>
+					<p class="mailhouse-figure"><?php echo esc_html( number_format_i18n( $history['sent'] ) ); ?></p>
+				</div>
+				<div class="mailhouse-card mailhouse-figure-card">
+					<h3><?php esc_html_e( 'Opened', 'mailhouse' ); ?></h3>
+					<p class="mailhouse-figure"><?php echo Mailhouse_Dashboard::rate_cell( $history['opened'], $history['sent'], $opens ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in rate_cell(). ?></p>
+				</div>
+				<div class="mailhouse-card mailhouse-figure-card">
+					<h3><?php esc_html_e( 'Clicked', 'mailhouse' ); ?></h3>
+					<p class="mailhouse-figure"><?php echo Mailhouse_Dashboard::rate_cell( $history['clicked'], $history['sent'], $clicks ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in rate_cell(). ?></p>
+				</div>
+			</div>
+
+			<?php if ( $history['rows'] ) : ?>
+				<div class="mailhouse-table-scroll">
+					<table class="widefat striped mailhouse-stats-table">
+						<thead>
+							<tr>
+								<th scope="col"><?php esc_html_e( 'Email', 'mailhouse' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Sent', 'mailhouse' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Opened', 'mailhouse' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'Clicked', 'mailhouse' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( $history['rows'] as $row ) : ?>
+								<?php $email = get_post( (int) $row->campaign_id ); ?>
+								<tr>
+									<th scope="row">
+										<?php if ( $email && Mailhouse_Emails::POST_TYPE === $email->post_type ) : ?>
+											<a href="<?php echo esc_url( Mailhouse_Report_Screen::url( $email->ID ) ); ?>"><?php echo esc_html( get_the_title( $email ) ); ?></a>
+										<?php else : ?>
+											<span class="mailhouse-muted"><?php esc_html_e( 'An email since deleted', 'mailhouse' ); ?></span>
+										<?php endif; ?>
+										<?php echo self::history_flags( $row ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped in history_flags(). ?>
+									</th>
+									<td><?php echo esc_html( mailhouse_date( (string) $row->sent_at ) ); ?></td>
+									<td><?php echo esc_html( self::history_cell( $row->opened_at, (int) $row->opens, $opens ) ); ?></td>
+									<td><?php echo esc_html( self::history_cell( $row->clicked_at, (int) $row->clicks, $clicks ) ); ?></td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
+				<?php if ( $history['sent'] > count( $history['rows'] ) ) : ?>
+					<p class="description">
+						<?php
+						/* translators: %s: number of emails. */
+						echo esc_html( sprintf( __( 'The latest %s emails.', 'mailhouse' ), number_format_i18n( count( $history['rows'] ) ) ) );
+						?>
+					</p>
+				<?php endif; ?>
+			<?php else : ?>
+				<p><?php esc_html_e( 'Nothing has been sent to them yet.', 'mailhouse' ); ?></p>
+			<?php endif; ?>
+		</section>
+		<?php
+	}
+
+	/**
+	 * When somebody first opened or clicked an email, and how often.
+	 *
+	 * @param string|null $first   First time.
+	 * @param int         $times   How many times.
+	 * @param bool        $tracked Whether it is being counted.
+	 * @return string Plain text.
+	 */
+	protected static function history_cell( $first, $times, $tracked ) {
+		if ( empty( $first ) ) {
+			return $tracked ? __( 'No', 'mailhouse' ) : __( 'Not tracked', 'mailhouse' );
+		}
+
+		$when = html_entity_decode( mailhouse_date( (string) $first ), ENT_QUOTES, 'UTF-8' );
+
+		/* translators: 1: date, 2: number of times. */
+		return $times > 1 ? sprintf( __( '%1$s (%2$s times)', 'mailhouse' ), $when, number_format_i18n( $times ) ) : $when;
+	}
+
+	/**
+	 * Labels for a bounce, a complaint or an unsubscribe from this email.
+	 *
+	 * @param object $row A history row.
+	 * @return string HTML.
+	 */
+	protected static function history_flags( $row ) {
+		$flags = array();
+
+		if ( ! empty( $row->bounced_at ) ) {
+			$flags[] = array( 'bounced', 'hard' === $row->bounce_class ? __( 'Hard bounce', 'mailhouse' ) : __( 'Soft bounce', 'mailhouse' ) );
+		}
+
+		if ( ! empty( $row->complained_at ) ) {
+			$flags[] = array( 'bounced', __( 'Marked as spam', 'mailhouse' ) );
+		}
+
+		if ( ! empty( $row->unsubscribed_at ) ) {
+			$flags[] = array( 'unsubscribed', __( 'Unsubscribed after this', 'mailhouse' ) );
+		}
+
+		$out = '';
+
+		foreach ( $flags as $flag ) {
+			$out .= ' <span class="mailhouse-status mailhouse-status--' . esc_attr( $flag[0] ) . '">' . esc_html( $flag[1] ) . '</span>';
+		}
+
+		return $out;
 	}
 
 	/**
@@ -439,12 +599,9 @@ class Mailhouse_Subscribers_Screen {
 
 		?>
 		<div class="wrap mailhouse">
-			<h1><?php esc_html_e( 'Tags', 'mailhouse' ); ?></h1>
+			<?php $this->header( 'tags' ); ?>
 
-			<?php
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-			$this->notice();
-			?>
+			<?php $this->notice(); ?>
 
 			<p class="description"><?php esc_html_e( 'Tags are how a campaign is aimed at part of the list rather than all of it. A subscriber can carry as many as you like.', 'mailhouse' ); ?></p>
 

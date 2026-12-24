@@ -118,12 +118,39 @@ Advanced before uninstalling.
 
 == Screenshots ==
 
-1. The dashboard: subscribers, delivery, the last week of sending, and the queue.
+1. The dashboard: a chosen period with its figures, charts, newsletters and activity, and delivery health.
 2. Delivery settings, with the fields for the selected transport.
 3. The email log, and one message in full.
 4. Writing a broadcast, with recipients and merge tags alongside.
 
 == Changelog ==
+
+= Unreleased =
+A new dashboard, a report for every email, and a shorter menu. Schema 1.8.0:
+updating adds columns and indexes to the subscriber and queue tables.
+
+* New: the dashboard has a period (7, 30 or 90 days, or your own dates),
+  grouping by day, week or month, and a comparison with the period before.
+  Headline figures, subscriber growth and email activity charts (each with a
+  table of the same numbers), recent newsletters, recent activity, top signup
+  sources and the most engaged subscribers. Delivery health and the queue sit
+  in one strip at the top, worst first.
+* New: a report for each email: totals, opens and clicks over time, and who
+  opened, clicked, bounced, unsubscribed or could not be reached.
+* New: a subscriber's page lists the emails they were sent and what they did
+  with each.
+* Changed: the menu is Dashboard, Emails, Subscribers, Email log and Settings.
+  Tags is a tab of Subscribers and Tools a tab of Settings. The old addresses
+  still work and lead there. Emails has Newsletters and Automated views.
+* Changed: with open or click tracking off, Mailhouse says so where a rate
+  would be, rather than showing 0%.
+* New: an unsubscribe from an email's link, the inbox's button or a spam
+  report is put down to the last email the person was sent in the 30 days
+  before. A provider's bounce or complaint is written beside the message it is
+  about, for this site's own newsletters as well as Mailhouse Central's.
+  Subscribers retired as undeliverable get a date; for those retired before
+  this update it is taken from when their record last changed.
+
 
 = 1.7.1 =
 Security fixes. Two need something from the site owner: read the first two.

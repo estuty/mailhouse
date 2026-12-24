@@ -41,7 +41,132 @@ class Mailhouse_Emails {
 			add_filter( 'post_row_actions', array( $this, 'row_actions' ), 10, 2 );
 			add_filter( 'use_block_editor_for_post_type', array( $this, 'classic_editor' ), 10, 2 );
 			add_filter( 'enter_title_here', array( $this, 'title_placeholder' ), 10, 2 );
+
+			// Newsletters and automated emails, as views of the one list.
+			add_filter( 'views_edit-' . self::POST_TYPE, array( $this, 'views' ) );
+			add_action( 'pre_get_posts', array( $this, 'filter_view' ) );
 		}
+	}
+
+	/**
+	 * The list views: newsletters, and the emails that send themselves.
+	 *
+	 * @return array<string,string> view => label.
+	 */
+	public static function list_views() {
+		return array(
+			'newsletters' => __( 'Newsletters', 'mailhouse' ),
+			'automated'   => __( 'Automated', 'mailhouse' ),
+		);
+	}
+
+	/**
+	 * The view being looked at, or ''.
+	 *
+	 * @return string
+	 */
+	public static function current_view() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- a list filter.
+		$view = isset( $_GET['mailhouse_view'] ) ? sanitize_key( wp_unslash( $_GET['mailhouse_view'] ) ) : '';
+
+		return array_key_exists( $view, self::list_views() ) ? $view : '';
+	}
+
+	/**
+	 * The meta query that picks out one view.
+	 *
+	 * An email with no type saved is a broadcast, as type() treats it.
+	 *
+	 * @param string $view newsletters or automated.
+	 * @return array
+	 */
+	public static function view_meta_query( $view ) {
+		$automated = array_values( array_diff( array_keys( self::types() ), array( 'newsletter' ) ) );
+
+		if ( 'automated' === $view ) {
+			return array(
+				array(
+					'key'     => '_mailhouse_type',
+					'value'   => $automated,
+					'compare' => 'IN',
+				),
+			);
+		}
+
+		return array(
+			'relation' => 'OR',
+			array(
+				'key'     => '_mailhouse_type',
+				'compare' => 'NOT EXISTS',
+			),
+			array(
+				'key'     => '_mailhouse_type',
+				'value'   => $automated,
+				'compare' => 'NOT IN',
+			),
+		);
+	}
+
+	/**
+	 * Add Newsletters and Automated after "All".
+	 *
+	 * @param array $views Views WordPress made: All, Published, Drafts...
+	 * @return array
+	 */
+	public function views( $views ) {
+		$current = self::current_view();
+		$ours    = array();
+
+		foreach ( self::list_views() as $key => $label ) {
+			$count = new WP_Query(
+				array(
+					'post_type'      => self::POST_TYPE,
+					'post_status'    => array( 'publish', 'draft', 'future', 'pending', 'private' ),
+					'posts_per_page' => 1,
+					'fields'         => 'ids',
+					'meta_query'     => self::view_meta_query( $key ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
+				)
+			);
+
+			$ours[ 'mailhouse_' . $key ] = sprintf(
+				'<a href="%s"%s>%s <span class="count">(%s)</span></a>',
+				esc_url( admin_url( 'edit.php?post_type=' . self::POST_TYPE . '&mailhouse_view=' . $key ) ),
+				$key === $current ? ' class="current" aria-current="page"' : '',
+				esc_html( $label ),
+				esc_html( number_format_i18n( (int) $count->found_posts ) )
+			);
+		}
+
+		// "All" is only the current view when neither of ours is.
+		if ( $current && isset( $views['all'] ) ) {
+			$views['all'] = str_replace( array( ' class="current"', ' aria-current="page"' ), '', $views['all'] );
+		}
+
+		$all = isset( $views['all'] ) ? array( 'all' => $views['all'] ) : array();
+
+		return array_merge( $all, $ours, array_diff_key( $views, $all ) );
+	}
+
+	/**
+	 * Narrow the list to the view asked for.
+	 *
+	 * @param WP_Query $query The query.
+	 * @return void
+	 */
+	public function filter_view( $query ) {
+		global $pagenow;
+
+		if ( 'edit.php' !== $pagenow || ! $query->is_main_query() || self::POST_TYPE !== $query->get( 'post_type' ) ) {
+			return;
+		}
+
+		$view = self::current_view();
+
+		if ( '' === $view ) {
+			return;
+		}
+
+		$query->set( 'meta_query', self::view_meta_query( $view ) );
 	}
 
 	/**
@@ -438,6 +563,10 @@ class Mailhouse_Emails {
 			<?php endif; ?>
 		<?php endif; ?>
 
+		<?php if ( $stats['sent'] ) : ?>
+			<p><a href="<?php echo esc_url( Mailhouse_Report_Screen::url( $post->ID ) ); ?>"><?php esc_html_e( 'View the report', 'mailhouse' ); ?></a></p>
+		<?php endif; ?>
+
 		<hr />
 		<p>
 			<label for="mailhouse-test"><strong><?php esc_html_e( 'Send a test to', 'mailhouse' ); ?></strong></label>
@@ -609,27 +738,42 @@ class Mailhouse_Emails {
 				break;
 
 			case 'mailhouse_stats':
-				if ( 'newsletter' === self::type( $post ) ) {
-					$stats = Mailhouse_Queue::campaign_stats( $post_id );
+				$stats = Mailhouse_Queue::campaign_stats( $post_id );
 
-					if ( $stats['total'] ) {
-						printf(
-							/* translators: 1: sent, 2: opens, 3: clicks. */
-							esc_html__( '%1$s sent, %2$s opens, %3$s clicks', 'mailhouse' ),
-							esc_html( number_format_i18n( $stats['sent'] ) ),
-							esc_html( number_format_i18n( $stats['opened'] ) ),
-							esc_html( number_format_i18n( $stats['clicked'] ) )
+				if ( ! $stats['total'] ) {
+					echo '&mdash;';
+					break;
+				}
+
+				$parts = array(
+					/* translators: %s: number of emails sent. */
+					esc_html( sprintf( __( '%s sent', 'mailhouse' ), number_format_i18n( $stats['sent'] ) ) ),
+				);
+
+				foreach ( array( 'opened' => 'opens', 'clicked' => 'clicks' ) as $key => $what ) {
+					$rate = Mailhouse_Stats::rate( $stats[ $key ], $stats['sent'], Mailhouse_Stats::tracking( $what ) );
+
+					if ( null !== $rate ) {
+						$parts[] = esc_html(
+							sprintf(
+								'opened' === $key
+									/* translators: %s: percentage. */
+									? __( '%s opened', 'mailhouse' )
+									/* translators: %s: percentage. */
+									: __( '%s clicked', 'mailhouse' ),
+								Mailhouse_Dashboard::percent( $rate )
+							)
 						);
-					} else {
-						echo '&mdash;';
 					}
-				} else {
-					$stats = Mailhouse_Queue::campaign_stats( $post_id );
+				}
 
+				echo implode( ' &middot; ', $parts ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- each part escaped above.
+
+				if ( $stats['sent'] ) {
 					printf(
-						/* translators: %s: number of emails sent. */
-						esc_html__( '%s sent', 'mailhouse' ),
-						esc_html( number_format_i18n( $stats['sent'] ) )
+						'<br /><a href="%s">%s</a>',
+						esc_url( Mailhouse_Report_Screen::url( $post_id ) ),
+						esc_html__( 'View report', 'mailhouse' )
 					);
 				}
 				break;
@@ -652,6 +796,12 @@ class Mailhouse_Emails {
 			'<a href="%s">%s</a>',
 			esc_url( self::action_url( 'mailhouse_duplicate_email', $post->ID ) ),
 			esc_html__( 'Duplicate', 'mailhouse' )
+		);
+
+		$actions['mailhouse_report'] = sprintf(
+			'<a href="%s">%s</a>',
+			esc_url( Mailhouse_Report_Screen::url( $post->ID ) ),
+			esc_html__( 'Report', 'mailhouse' )
 		);
 
 		return $actions;

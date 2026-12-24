@@ -81,7 +81,8 @@ includes/
 │   ├── class-mailhouse-template.php     The HTML wrapper
 │   ├── class-mailhouse-palette.php      The theme's colours, read from theme.json
 │   └── class-mailhouse-tracking.php     Signed pixels and click redirects
-└── admin/                               Screens, settings, list tables, tools
+└── admin/                               Screens, settings, list tables, tools,
+                                         the dashboard and its statistics (class-mailhouse-stats.php)
 ```
 
 Classes autoload by name: `Mailhouse_Provider_SendGrid` →

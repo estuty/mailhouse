@@ -15,7 +15,7 @@ class Mailhouse_Install {
 	/**
 	 * Schema version. Bumped whenever a CREATE TABLE below changes.
 	 */
-	const DB_VERSION = '1.7.1';
+	const DB_VERSION = '1.8.0';
 
 	/**
 	 * Option holding the installed schema version.
@@ -119,6 +119,7 @@ class Mailhouse_Install {
 				created_at datetime NOT NULL,
 				confirmed_at datetime DEFAULT NULL,
 				unsubscribed_at datetime DEFAULT NULL,
+				bounced_at datetime DEFAULT NULL,
 				updated_at datetime NOT NULL,
 				revision int(10) unsigned NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
@@ -126,7 +127,10 @@ class Mailhouse_Install {
 				KEY status (status),
 				KEY manage_key (manage_key),
 				KEY confirm_key (confirm_key),
-				KEY created_at (created_at)
+				KEY created_at (created_at),
+				KEY confirmed_at (confirmed_at),
+				KEY unsubscribed_at (unsubscribed_at),
+				KEY bounced_at (bounced_at)
 			) {$collate};"
 		);
 
@@ -185,6 +189,7 @@ class Mailhouse_Install {
 				bounce_class varchar(4) DEFAULT NULL,
 				bounce_reason varchar(300) DEFAULT NULL,
 				complained_at datetime DEFAULT NULL,
+				unsubscribed_at datetime DEFAULT NULL,
 				PRIMARY KEY  (id),
 				UNIQUE KEY campaign_subscriber (campaign_id,subscriber_id),
 				UNIQUE KEY remote_job (remote_job_id),
@@ -192,7 +197,13 @@ class Mailhouse_Install {
 				KEY campaign_status (campaign_id,status),
 				KEY claim (claim_token),
 				KEY report (reported,id),
-				KEY provider_message (provider_message_id)
+				KEY provider_message (provider_message_id),
+				KEY subscriber_sent (subscriber_id,sent_at),
+				KEY campaign_sent (campaign_id,sent_at),
+				KEY sent_at (sent_at,opened_at,clicked_at),
+				KEY opened_at (opened_at),
+				KEY clicked_at (clicked_at),
+				KEY bounced_at (bounced_at)
 			) {$collate};"
 		);
 
@@ -313,6 +324,14 @@ class Mailhouse_Install {
 		// Taken out of what is already there; a large log is finished by cron.
 		if ( '' !== $previous && version_compare( $previous, '1.7.1', '<' ) ) {
 			Mailhouse_Log::redact_existing();
+		}
+
+		// Before 1.8.0 an address retired as undeliverable kept no date of
+		// it. Nothing is sent to a retired address, so its row stops
+		// changing: the last time it changed is the best date there is.
+		if ( '' !== $previous && version_compare( $previous, '1.8.0', '<' ) ) {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+			$wpdb->query( "UPDATE {$subscribers} SET bounced_at = updated_at WHERE status = 'bounced' AND bounced_at IS NULL" );
 		}
 
 		update_option( self::DB_OPTION, self::DB_VERSION );

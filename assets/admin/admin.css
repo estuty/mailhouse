@@ -173,3 +173,440 @@
 	border: 1px solid rgba( 0, 0, 0, 0.15 );
 	border-radius: 4px;
 }
+
+/* ---- Dashboard, reports and history (1.8.0) ---------------------------- */
+
+#mailhouse-dashboard .mailhouse-columns,
+#mailhouse-report .mailhouse-panel,
+#mailhouse-dashboard > .mailhouse-panel {
+	margin: 16px 0;
+}
+
+.mailhouse-columns--three {
+	grid-template-columns: repeat( 3, minmax( 0, 1fr ) );
+}
+
+.mailhouse-columns > * {
+	min-width: 0;
+}
+
+@media screen and ( max-width: 1200px ) {
+	.mailhouse-columns--three {
+		grid-template-columns: 1fr 1fr;
+	}
+}
+
+@media screen and ( max-width: 960px ) {
+	.mailhouse-columns--three {
+		grid-template-columns: 1fr;
+	}
+}
+
+.mailhouse-muted {
+	color: #646970;
+}
+
+/* The period picker: one row of ordinary controls above everything. */
+.mailhouse-filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 8px 16px;
+	margin: 16px 0 4px;
+}
+
+.mailhouse-filters__field {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+}
+
+.mailhouse-filters__field[hidden] {
+	display: none;
+}
+
+.mailhouse-filters select,
+.mailhouse-filters input[type="date"] {
+	min-height: 32px;
+}
+
+.mailhouse-period {
+	margin: 4px 0 16px;
+	color: #50575e;
+}
+
+/* Delivery health and the queue: one compact strip, worst first. */
+.mailhouse-health ul {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0 0 16px;
+}
+
+.mailhouse-health__item {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	padding: 6px 12px;
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-left-width: 4px;
+	border-radius: 4px;
+}
+
+.mailhouse-health__item .dashicons {
+	flex: none;
+}
+
+.mailhouse-health__item.is-error {
+	border-left-color: #d63638;
+}
+
+.mailhouse-health__item.is-error .dashicons {
+	color: #d63638;
+}
+
+.mailhouse-health__item.is-warning {
+	border-left-color: #dba617;
+}
+
+.mailhouse-health__item.is-warning .dashicons {
+	color: #996800;
+}
+
+.mailhouse-health__item.is-info {
+	border-left-color: #72aee6;
+}
+
+.mailhouse-health__item.is-info .dashicons {
+	color: #2271b1;
+}
+
+.mailhouse-health__item.is-ok {
+	border-left-color: #00a32a;
+}
+
+.mailhouse-health__item.is-ok .dashicons {
+	color: #007017;
+}
+
+/* Headline figures. */
+.mailhouse-figures {
+	grid-template-columns: repeat( auto-fit, minmax( 170px, 1fr ) );
+	margin: 0 0 16px;
+}
+
+.mailhouse-figure-card h3 {
+	margin: 0 0 4px;
+	font-size: 13px;
+	font-weight: 600;
+	color: #50575e;
+}
+
+.mailhouse-figure-card p {
+	margin: 4px 0 0;
+}
+
+.mailhouse-figure a {
+	color: inherit;
+	text-decoration: none;
+}
+
+.mailhouse-figure a:hover,
+.mailhouse-figure a:focus {
+	color: #2271b1;
+	text-decoration: underline;
+}
+
+.mailhouse-figure--off {
+	font-size: 16px;
+	color: #50575e;
+}
+
+.mailhouse-delta {
+	font-weight: 600;
+}
+
+.mailhouse-delta.is-good {
+	color: #006300;
+}
+
+.mailhouse-delta.is-bad {
+	color: #b32d2e;
+}
+
+.mailhouse-delta.is-flat {
+	font-weight: 400;
+	color: #646970;
+}
+
+/* Charts. The colours of the lines come from the data. */
+.mailhouse-chart {
+	margin: 0;
+}
+
+.mailhouse-chart__title {
+	margin: 0;
+	font-size: 14px;
+}
+
+.mailhouse-chart__caption {
+	margin: 4px 0 0;
+	color: #646970;
+}
+
+.mailhouse-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 16px;
+	margin: 8px 0 0;
+}
+
+.mailhouse-legend li {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	color: #50575e;
+}
+
+.mailhouse-legend strong {
+	color: #1d2327;
+}
+
+.mailhouse-legend__key,
+.mailhouse-chart__tip-key {
+	display: inline-block;
+	width: 14px;
+	height: 2px;
+	border-radius: 1px;
+}
+
+.mailhouse-chart__plot {
+	position: relative;
+	margin: 12px 0 4px;
+}
+
+.mailhouse-chart__svg {
+	display: block;
+	max-width: 100%;
+	overflow: visible;
+	border-radius: 2px;
+}
+
+.mailhouse-chart__svg:focus {
+	outline: 2px solid #2271b1;
+	outline-offset: 2px;
+}
+
+.mailhouse-chart__grid {
+	stroke: #e1e0d9;
+	stroke-width: 1;
+}
+
+.mailhouse-chart__baseline {
+	stroke: #c3c2b7;
+	stroke-width: 1;
+}
+
+.mailhouse-chart__cross {
+	stroke: #898781;
+	stroke-width: 1;
+}
+
+.mailhouse-chart__tick {
+	font-size: 11px;
+	fill: #646970;
+	font-variant-numeric: tabular-nums;
+}
+
+.mailhouse-chart__dot {
+	stroke: #fff;
+	stroke-width: 2;
+	paint-order: stroke;
+}
+
+.mailhouse-chart__tip {
+	position: absolute;
+	z-index: 2;
+	min-width: 140px;
+	padding: 8px 10px;
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	box-shadow: 0 2px 6px rgba( 0, 0, 0, 0.12 );
+	pointer-events: none;
+}
+
+.mailhouse-chart__tip-head {
+	margin-bottom: 4px;
+	color: #646970;
+}
+
+.mailhouse-chart__tip-row {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.mailhouse-chart__tip-row strong {
+	font-variant-numeric: tabular-nums;
+}
+
+.mailhouse-chart__empty {
+	margin: 16px 0;
+	color: #646970;
+}
+
+.mailhouse-chart__table {
+	margin-top: 8px;
+}
+
+.mailhouse-chart__table summary {
+	cursor: pointer;
+	color: #2271b1;
+}
+
+.mailhouse-chart__table table {
+	margin-top: 8px;
+}
+
+/* Tables of numbers. */
+.mailhouse-table-scroll {
+	overflow-x: auto;
+	max-width: 100%;
+}
+
+.mailhouse-stats-table .num,
+.mailhouse-chart__table .num,
+.mailhouse-compact-table .num,
+.mailhouse-bars .num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+.mailhouse-stats-table tbody th,
+.mailhouse-chart__table tbody th,
+.mailhouse-chart__table tfoot th {
+	font-weight: 400;
+}
+
+.mailhouse-compact-table,
+.mailhouse-bars {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.mailhouse-compact-table th,
+.mailhouse-compact-table td,
+.mailhouse-bars th,
+.mailhouse-bars td {
+	padding: 6px 0;
+	border-bottom: 1px solid #f0f0f1;
+	text-align: left;
+	font-weight: 400;
+	vertical-align: top;
+}
+
+.mailhouse-compact-table thead th {
+	font-weight: 600;
+	color: #50575e;
+}
+
+.mailhouse-compact-table td.num,
+.mailhouse-bars td.num {
+	padding-left: 12px;
+}
+
+.mailhouse-bar {
+	display: block;
+	height: 6px;
+	margin-top: 4px;
+	background: #f0f0f1;
+	border-radius: 3px;
+}
+
+.mailhouse-bar span {
+	display: block;
+	height: 6px;
+	background: #2a78d6;
+	border-radius: 3px;
+}
+
+/* Recent activity. */
+.mailhouse-feed {
+	margin: 0;
+}
+
+.mailhouse-feed__item {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 2px 12px;
+	margin: 0;
+	padding: 6px 0;
+	border-bottom: 1px solid #f0f0f1;
+}
+
+.mailhouse-feed__text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* An email's report. */
+.mailhouse-breadcrumb {
+	margin: 8px 0 0;
+}
+
+.mailhouse-report__meta {
+	color: #50575e;
+}
+
+.mailhouse-views {
+	float: none;
+	margin: 0 0 8px;
+}
+
+.mailhouse-pager {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.mailhouse-inline-form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.mailhouse-history {
+	margin-top: 24px;
+}
+
+@media screen and ( max-width: 782px ) {
+	.mailhouse-filters {
+		align-items: stretch;
+	}
+
+	.mailhouse-filters__field {
+		width: 100%;
+	}
+
+	.mailhouse-figures {
+		grid-template-columns: 1fr 1fr;
+	}
+
+	.mailhouse-figure {
+		font-size: 22px;
+	}
+
+	.mailhouse-inline-form .regular-text {
+		width: 100%;
+	}
+}

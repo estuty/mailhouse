@@ -44,7 +44,7 @@ transport that takes over when the main one refuses a message, and a separate
 transport for newsletters, so a spam complaint about bulk mail cannot drag
 down password resets and receipts.
 
-Then go to **Tools → Send a test email**. It tells you what the transport said,
+Then go to **Settings → Tools → Send a test email** (or the test box at the bottom of the dashboard). It tells you what the transport said,
 not just whether it worked.
 
 > **Keeping credentials out of the database.** Anything you type in a password
@@ -146,6 +146,51 @@ Without these, good delivery is luck.
 
 ## 2. Watch what happens
 
+### The dashboard
+
+**Mailhouse → Dashboard.** Pick a period at the top (the last 7, 30 or 90
+days, or your own dates), how to group it (by day, week or month), and
+whether to compare it with the same length of time just before. Everything
+on the page follows that choice. The address keeps it, so a view can be
+bookmarked or shared.
+
+- **The strip at the top** is delivery health and the queue, worst first: a
+  failing transport or a missing signing key before "nothing waiting".
+- **Headline figures:** active subscribers and the net change in the period
+  (joined, less unsubscribed, less bounced), emails sent, open rate, click
+  rate, unsubscribes and bounces, each with its change since the period before.
+  Open and click rates are of the emails sent in the period.
+- **Two charts:** subscriber growth (signups, confirmations, unsubscribes) and
+  email activity (sent, opened, clicked). Each has **Show as a table** with the
+  same numbers. The charts work with a keyboard: tab to one, then use the left
+  and right arrow keys.
+- **Recent newsletters** sent in the period, each linking to its report.
+- **Recent activity**, **top signup sources** and the **most engaged
+  subscribers**, then the test-email box and the form shortcode.
+
+With open and click tracking off (the default), the dashboard says "Tracking
+is off" where a rate would be and links to the setting. It never shows 0% for
+something nobody counted.
+
+### An email's report
+
+**Emails → Report** under any email, or click a newsletter on the dashboard.
+Totals (sent, opened, clicked, unsubscribed, bounced), when people first
+opened and clicked it, and who did: tabs for opened, clicked, bounced,
+unsubscribed and not delivered.
+
+- Clicks are counted per person, not per link.
+- An unsubscribe is put down to the last email the person was sent in the 30
+  days before it. Counted from 1.8.0 on.
+- Bounces and spam complaints are matched to the message by the provider's
+  own message id, so only providers that report back (see *Bounces and
+  complaints*) fill this in. Counted from 1.8.0 on.
+
+A subscriber's page (**Subscribers**, then their address) lists every email
+they were sent, and whether and when they opened and clicked it.
+
+### The email log
+
 **Mailhouse → Email log.**
 
 Every message and its outcome. When somebody says "I never got the reset
@@ -234,7 +279,7 @@ way of cutting people off your list. Mailhouse's own screens warn while the
 key for the transport in use is missing. Once that provider's reports are
 actually being turned away, a red notice on every admin screen names it, and
 with failure alerts on the alert address is emailed (at most once a day).
-**Tools → Status** says "NOT ready" for it either way. Until the key is set, bounced addresses simply
+**Settings → Tools → Status** says "NOT ready" for it either way. Until the key is set, bounced addresses simply
 stay on the list. Brevo and Postmark have no signing scheme and work on the
 URL secret alone, as before.
 
@@ -344,7 +389,7 @@ policy.
 
 ### Tags
 
-**Mailhouse → Tags.** A flat set of labels. A subscriber can carry any number,
+**Mailhouse → Subscribers → Tags.** A flat set of labels. A subscriber can carry any number,
 and a broadcast can be aimed at one of them instead of everybody. Simpler than
 separate lists, and nobody ends up stored three times.
 
@@ -392,7 +437,7 @@ tracking is on.
 
 > **Scheduled sends need cron.** WordPress runs scheduled work when somebody
 > visits the site. On a quiet site that can be late. If your host offers a real
-> cron job, point it at `wp-cron.php` every minute. The Tools screen tells you
+> cron job, point it at `wp-cron.php` every minute. Settings → Tools tells you
 > whether cron is working.
 
 ---
@@ -413,7 +458,7 @@ policy. Unsubscribe links are never tracked — they have to work regardless.
 
 ## 6. Importing and exporting
 
-**Mailhouse → Tools.**
+**Mailhouse → Settings → Tools.** (Import / export on the Subscribers screen leads there too.)
 
 - **From another plugin.** Noptin and WP Mail SMTP are detected automatically.
   Nothing is deleted from them; import, check the result, then deactivate them.
@@ -451,7 +496,7 @@ zip yourself under **Plugins → Add New → Upload Plugin** is not checked: tha
 is your own choice, not an update.
 
 If you would rather not wait for that schedule, the plugin's row on the Plugins
-screen has a **Check for updates** link. **Tools → Status** shows where the
+screen has a **Check for updates** link. **Settings → Tools → Status** shows where the
 last check got to, which is the place to look if an update you are expecting
 has not appeared.
 
@@ -467,14 +512,14 @@ has not appeared.
 
 | Symptom | Look at |
 |---|---|
-| Nothing arrives at all | Tools → Send a test. The error names the cause. |
+| Nothing arrives at all | Settings → Tools → Send a test. The error names the cause. |
 | Mail arrives but goes to spam | SPF, DKIM and DMARC on your sending domain. |
-| A campaign is stuck at "Sending" | Tools → Status: is cron running? |
+| A campaign is stuck at "Sending" | Settings → Tools → Status: is cron running? |
 | The confirmation email never comes | Email log. It will be there, sent or failed. |
 | Two plugins fighting over delivery | The admin warns you by name. Deactivate one. |
 | Somebody stopped receiving the newsletter | Subscribers: are they Bounced? The log says why. |
 | Bounces are not being recorded | Open the endpoint URL in a browser. It should answer `{"ok":true}`; anything else means the key is wrong. |
-| No update is showing for a version you know exists | Tools → Status, the Updates row. It says whether the last check failed, or whether the release has no signature yet. |
-| "Mailhouse 1.x was not installed: …" | The update was refused because its signature did not hold, and the reason follows. Nothing was changed. Tools → Status keeps the reason until a newer version installs. Do not install that zip by hand; tell whoever publishes the plugin. |
+| No update is showing for a version you know exists | Settings → Tools → Status, the Updates row. It says whether the last check failed, or whether the release has no signature yet. |
+| "Mailhouse 1.x was not installed: …" | The update was refused because its signature did not hold, and the reason follows. Nothing was changed. Settings → Tools → Status keeps the reason until a newer version installs. Do not install that zip by hand; tell whoever publishes the plugin. |
 
-**Tools → Status** has a summary worth copying into any support request.
+**Settings → Tools → Status** has a summary worth copying into any support request.

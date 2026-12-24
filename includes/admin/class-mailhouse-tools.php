@@ -23,10 +23,30 @@ class Mailhouse_Tools {
 		add_action( 'admin_post_mailhouse_import_csv', array( $this, 'import_csv' ) );
 		add_action( 'admin_post_mailhouse_export_csv', array( $this, 'export_csv' ) );
 		add_action( 'admin_post_mailhouse_migrate', array( $this, 'migrate' ) );
+
+		// Since 1.8.0 Tools is the last tab of Settings rather than a menu
+		// item of its own.
+		add_filter( 'mailhouse_settings_tabs', array( $this, 'tab' ), 99 );
 	}
 
 	/**
-	 * Print the screen.
+	 * Add the Tools tab to Settings.
+	 *
+	 * @param array $tabs Settings tabs.
+	 * @return array
+	 */
+	public function tab( $tabs ) {
+		$tabs['tools'] = array(
+			'label'    => __( 'Tools', 'mailhouse' ),
+			'sections' => array(),
+			'render'   => array( $this, 'render_tab' ),
+		);
+
+		return $tabs;
+	}
+
+	/**
+	 * Print the screen on its own, as it was before it became a tab.
 	 *
 	 * @return void
 	 */
@@ -38,7 +58,22 @@ class Mailhouse_Tools {
 		?>
 		<div class="wrap mailhouse">
 			<h1><?php esc_html_e( 'Tools', 'mailhouse' ); ?></h1>
+			<?php $this->render_tab(); ?>
+		</div>
+		<?php
+	}
 
+	/**
+	 * Print the tools, inside the Settings screen.
+	 *
+	 * @return void
+	 */
+	public function render_tab() {
+		if ( ! mailhouse_can_manage() ) {
+			return;
+		}
+
+		?>
 			<?php $this->notice(); ?>
 
 			<div class="mailhouse-columns">
@@ -112,7 +147,6 @@ class Mailhouse_Tools {
 
 			<?php $this->render_migrations(); ?>
 			<?php $this->render_status(); ?>
-		</div>
 		<?php
 	}
 
@@ -198,7 +232,7 @@ class Mailhouse_Tools {
 
 		?>
 		<div class="mailhouse-panel">
-			<h2><?php esc_html_e( 'Status', 'mailhouse' ); ?></h2>
+			<h2 id="mailhouse-status"><?php esc_html_e( 'Status', 'mailhouse' ); ?></h2>
 
 			<table class="widefat striped">
 				<tbody>

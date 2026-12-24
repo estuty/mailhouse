@@ -206,11 +206,24 @@ function mailhouse_format_address( $email, $name = '' ) {
 /**
  * The admin URL for one of the plugin's screens.
  *
+ * Tags and Tools were screens of their own before 1.8.0 and are tabs now --
+ * of Subscribers and of Settings -- so `tags` and `tools` still name them.
+ *
  * @param string $page Page slug suffix, e.g. `subscribers`.
  * @param array  $args Extra query arguments.
  * @return string
  */
 function mailhouse_admin_url( $page = '', $args = array() ) {
+	$tabs = array(
+		'tags'  => 'subscribers',
+		'tools' => 'settings',
+	);
+
+	if ( isset( $tabs[ $page ] ) ) {
+		$args = array_merge( array( 'tab' => $page ), $args );
+		$page = $tabs[ $page ];
+	}
+
 	$slug = $page ? 'mailhouse-' . $page : 'mailhouse';
 
 	return add_query_arg( array_merge( array( 'page' => $slug ), $args ), admin_url( 'admin.php' ) );
