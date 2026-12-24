@@ -35,6 +35,131 @@ class Mailhouse_Webhooks {
 	const KEY_OPTION = 'mailhouse_webhook_key';
 
 	/**
+	 * Option recording callbacks turned away for want of a signing key.
+	 */
+	const REFUSED_OPTION = 'mailhouse_webhook_refused';
+
+	/**
+	 * Providers that sign their callbacks, and the setting holding the key
+	 * that checks them.
+	 *
+	 * Since 1.7.1 a callback from one of these is refused unless that key is
+	 * set. Before, an unset key meant the signature went unchecked, and
+	 * anybody who learned the URL -- from an access log, a proxy, a
+	 * screenshot of the settings -- could mark the list as bounced.
+	 */
+	const SIGNED = array(
+		'mailgun'  => 'webhook_mailgun_key',
+		'resend'   => 'webhook_resend_secret',
+		'sendgrid' => 'webhook_sendgrid_key',
+	);
+
+	/**
+	 * Whether a provider's callbacks can be accepted on this site yet.
+	 *
+	 * @param string $provider Provider id.
+	 * @return bool False for a signing provider whose key is not set.
+	 */
+	public static function has_signing_key( $provider ) {
+		if ( ! isset( self::SIGNED[ $provider ] ) ) {
+			return true;
+		}
+
+		return '' !== trim( (string) mailhouse_option( self::SIGNED[ $provider ], '' ) );
+	}
+
+	/**
+	 * Signing providers whose callbacks this site turns away, or will.
+	 *
+	 * A provider is listed when its key is missing and it is either in use
+	 * for sending, or has called in the last thirty days and been refused --
+	 * which also covers a site that switched transport and left the old
+	 * provider's webhook configured.
+	 *
+	 * @return array<string,array{label:string,refused_at:int}> By provider id.
+	 */
+	public static function missing_signing_keys() {
+		$labels  = self::providers();
+		$active  = self::active_providers();
+		$refused = get_option( self::REFUSED_OPTION, array() );
+		$refused = is_array( $refused ) ? $refused : array();
+		$missing = array();
+
+		foreach ( array_keys( self::SIGNED ) as $id ) {
+			if ( self::has_signing_key( $id ) ) {
+				continue;
+			}
+
+			$last = isset( $refused[ $id ] ) ? (int) $refused[ $id ] : 0;
+
+			if ( ! isset( $active[ $id ] ) && $last < time() - 30 * DAY_IN_SECONDS ) {
+				continue;
+			}
+
+			$missing[ $id ] = array(
+				'label'      => $labels[ $id ],
+				'refused_at' => $last,
+			);
+		}
+
+		return $missing;
+	}
+
+	/**
+	 * Note a callback refused for want of a signing key, and say so.
+	 *
+	 * Written at most once a minute per provider, so a provider retrying a
+	 * large batch does not turn into a stream of option writes. With failure
+	 * alerts on, the alert address hears about it once a day: bounce
+	 * handling that has stopped is exactly the kind of failure nobody
+	 * notices otherwise.
+	 *
+	 * @param string $provider Provider id.
+	 * @return void
+	 */
+	protected static function note_refused( $provider ) {
+		$refused = get_option( self::REFUSED_OPTION, array() );
+		$refused = is_array( $refused ) ? $refused : array();
+		$last    = isset( $refused[ $provider ] ) ? (int) $refused[ $provider ] : 0;
+
+		if ( $last > time() - MINUTE_IN_SECONDS ) {
+			return;
+		}
+
+		$refused[ $provider ] = time();
+		update_option( self::REFUSED_OPTION, $refused, false );
+
+		if ( ! mailhouse_option( 'alerts_enabled' ) || get_transient( 'mailhouse_webhook_alert_' . $provider ) ) {
+			return;
+		}
+
+		$to = mailhouse_clean_email( mailhouse_option( 'alerts_email' ) );
+
+		if ( ! $to ) {
+			return;
+		}
+
+		set_transient( 'mailhouse_webhook_alert_' . $provider, 1, DAY_IN_SECONDS );
+
+		$labels = self::providers();
+
+		wp_mail(
+			$to,
+			sprintf(
+				/* translators: %s: site name. */
+				__( '[%s] Bounce reports are being turned away', 'mailhouse' ),
+				get_bloginfo( 'name' )
+			),
+			sprintf(
+				/* translators: 1: provider name, 2: settings URL. */
+				__( "%1\$s sent a bounce or complaint report, and it was refused because this site has no signing key for %1\$s. Until one is set, bounced and complaining addresses stay on the list.\n\nCopy the signing key from %1\$s's webhook settings into Mailhouse, under Log & alerts:\n%2\$s\n\nThis alert is sent at most once a day.", 'mailhouse' ),
+				$labels[ $provider ],
+				mailhouse_admin_url( 'settings', array( 'tab' => 'log' ) )
+			)
+		);
+	}
+
+	/**
 	 * Providers that can report events.
 	 *
 	 * @return array<string,string>
@@ -188,7 +313,7 @@ class Mailhouse_Webhooks {
 		$result = self::process( $provider, $body );
 
 		if ( is_wp_error( $result ) ) {
-			$this->respond( 'mailhouse_signature' === $result->get_error_code() ? 403 : 400, $result->get_error_message() );
+			$this->respond( in_array( $result->get_error_code(), array( 'mailhouse_signature', 'mailhouse_unsigned' ), true ) ? 403 : 400, $result->get_error_message() );
 		}
 
 		// 200 whatever we made of it. A provider that gets an error retries,
@@ -222,6 +347,12 @@ class Mailhouse_Webhooks {
 	 * @return array{received:int,applied:int}|WP_Error
 	 */
 	public static function process( $provider, $body ) {
+		if ( ! self::has_signing_key( $provider ) ) {
+			self::note_refused( $provider );
+
+			return new WP_Error( 'mailhouse_unsigned', 'signing key not set on this site; see Mailhouse > Settings > Log & alerts' );
+		}
+
 		if ( ! self::verify( $provider, $body ) ) {
 			return new WP_Error( 'mailhouse_signature', 'signature rejected' );
 		}
@@ -258,11 +389,11 @@ class Mailhouse_Webhooks {
 	}
 
 	/**
-	 * Check the signature, where the provider offers one and it is configured.
+	 * Check the signature, for the providers that offer one.
 	 *
-	 * Returns true when there is nothing to check: the URL secret has already
-	 * been verified by then, and refusing events from a provider that cannot
-	 * sign them would mean no bounce handling at all for Brevo and Postmark.
+	 * Mailgun, Resend and SendGrid must sign (see SIGNED). Brevo and Postmark
+	 * cannot, and pass here: the URL secret has already been verified by
+	 * then, and refusing their events would mean no bounce handling at all.
 	 *
 	 * @param string $provider Provider id.
 	 * @param string $body     Raw request body.
@@ -293,7 +424,7 @@ class Mailhouse_Webhooks {
 		$secret = (string) mailhouse_option( 'webhook_mailgun_key', '' );
 
 		if ( '' === $secret ) {
-			return true;
+			return false; // Unreachable through process(), which refuses first; never an open door.
 		}
 
 		$payload   = json_decode( $body, true );
@@ -324,7 +455,7 @@ class Mailhouse_Webhooks {
 		$secret = (string) mailhouse_option( 'webhook_resend_secret', '' );
 
 		if ( '' === $secret ) {
-			return true;
+			return false; // As above.
 		}
 
 		$id        = isset( $_SERVER['HTTP_SVIX_ID'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_SVIX_ID'] ) ) : '';
@@ -371,7 +502,7 @@ class Mailhouse_Webhooks {
 		$public_key = (string) mailhouse_option( 'webhook_sendgrid_key', '' );
 
 		if ( '' === $public_key ) {
-			return true;
+			return false; // As above.
 		}
 
 		if ( ! function_exists( 'openssl_verify' ) ) {

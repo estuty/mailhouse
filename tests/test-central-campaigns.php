@@ -31,6 +31,7 @@
  */
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/helpers/webhook-signing.php';
 
 $saved_settings = get_option( 'mailhouse_settings' );
 $saved_central  = get_option( 'mailhouse_central', null );
@@ -1053,7 +1054,7 @@ check( 'and holds nowhere an address could be', ! array_intersect( array( 'email
 check( 'an execution can be written down only once', (bool) $wpdb->get_var( "SHOW INDEX FROM {$remote_table} WHERE Key_name = 'execution_id' AND Non_unique = 0" ) ); // phpcs:ignore WordPress.DB
 check( 'the queue records when a message was handed to the transport', in_array( 'attempt_started_at', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$queue_table}" ), true ) ); // phpcs:ignore WordPress.DB
 check( 'a job id can be in the queue only once', (bool) $wpdb->get_var( "SHOW INDEX FROM {$queue_table} WHERE Key_name = 'remote_job' AND Non_unique = 0" ) ); // phpcs:ignore WordPress.DB
-check( 'the schema version is 1.7.0', '1.7.0' === Mailhouse_Install::DB_VERSION && '1.7.0' === get_option( 'mailhouse_db_version' ) );
+check( 'the schema version is 1.7.1', '1.7.1' === Mailhouse_Install::DB_VERSION && '1.7.1' === get_option( 'mailhouse_db_version' ) );
 check( 'uninstalling removes the table with the others', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-mailhouse-install.php' ), "array( 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' )" ) ); // phpcs:ignore
 
 // ---------------------------------------------------------------------------
@@ -2740,6 +2741,11 @@ Mailhouse_Central_Campaigns::network();
 // phpcs:ignore WordPress.DB
 $wpdb->query( "UPDATE {$queue_table} SET reported = 2 WHERE reported IN (1, 3)" );
 
+// SendGrid's callbacks are refused unless signed (1.7.1); every one below is,
+// with this run's key.
+Mailhouse_Settings::set( mailhouse_test_signing_settings() );
+Mailhouse_Settings::flush();
+
 /**
  * A provider calls with one event, in SendGrid's own shape: `delivered`,
  * `bounce` (with `type` => `blocked` for one that may pass), `spamreport`.
@@ -2749,7 +2755,7 @@ function mhc_provider_says( $kind, $email, $message_id, array $more = array() ) 
 
 	++$said;
 
-	return Mailhouse_Webhooks::process(
+	return mailhouse_test_process_signed(
 		'sendgrid',
 		(string) wp_json_encode(
 			array(
@@ -3118,7 +3124,7 @@ Mailhouse_Settings::flush();
 $result = mhc_provider_says( 'delivered', $emails_d[ $seven[6] ], $called( $seven[6] ) );
 $rows   = mhc_queue( $post_d );
 check( 'a call whose signature is wrong is not the provider calling, and writes nothing', is_wp_error( $result ) && array() === Mailhouse_Central_Delivery::heard_from() && null === $rows[ $seven[6] ]->delivered_at );
-Mailhouse_Settings::set( array( 'webhook_sendgrid_key' => '' ) );
+Mailhouse_Settings::set( mailhouse_test_signing_settings() );
 Mailhouse_Settings::flush();
 
 // A call made in another provider's name. The door takes any provider's
@@ -3163,7 +3169,7 @@ $rows = mhc_queue( $post_d );
 check( 'and what it says of a message is written beside it', null !== $rows[ $seven[6] ]->delivered_at, wp_json_encode( $rows[ $seven[6] ] ) );
 Mailhouse_Settings::set( array( 'campaign_mailer' => '' ) );
 Mailhouse_Settings::flush();
-Mailhouse_Settings::set( array( 'webhook_sendgrid_key' => '' ) );
+Mailhouse_Settings::set( mailhouse_test_signing_settings() );
 Mailhouse_Settings::flush();
 delete_option( Mailhouse_Central_Delivery::HEARD_OPTION );
 

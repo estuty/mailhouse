@@ -163,6 +163,40 @@ class Mailhouse_Admin {
 			);
 		}
 
+		// Since 1.7.1 the providers that can sign must. Reports actually
+		// being turned away is said anywhere in the admin: a site that
+		// updated without setting the key has lost bounce handling without
+		// anything visibly breaking. A provider in use that has not called
+		// (yet) is mentioned on Mailhouse's own screens only, since plenty of
+		// sites send through one without ever setting up its callbacks.
+		foreach ( Mailhouse_Webhooks::missing_signing_keys() as $missing ) {
+			if ( ! $missing['refused_at'] && ! $ours ) {
+				continue;
+			}
+
+			$what = $missing['refused_at']
+				? sprintf(
+					/* translators: 1: provider name, 2: how long ago. */
+					__( 'Mailhouse is turning away bounce and complaint reports from %1$s (the last one %2$s ago), because no %1$s signing key is set.', 'mailhouse' ),
+					$missing['label'],
+					human_time_diff( $missing['refused_at'] )
+				)
+				: sprintf(
+					/* translators: %s: provider name. */
+					__( 'If %1$s sends bounce and complaint reports to this site, they are turned away until its signing key is set.', 'mailhouse' ),
+					$missing['label']
+				);
+
+			printf(
+				'<div class="notice %s"><p>%s %s <a href="%s">%s</a></p></div>',
+				$missing['refused_at'] ? 'notice-error' : 'notice-warning',
+				esc_html( $what ),
+				esc_html__( 'Without it, anyone who learns the callback URL could mark your subscribers as bounced, so unsigned reports are no longer accepted. Until it is set, bounced addresses stay on the list.', 'mailhouse' ),
+				esc_url( mailhouse_admin_url( 'settings', array( 'tab' => 'log' ) ) ),
+				esc_html__( 'Set the signing key', 'mailhouse' )
+			);
+		}
+
 		if ( ! $ours ) {
 			return;
 		}
@@ -410,7 +444,7 @@ class Mailhouse_Admin {
 		$error = '';
 
 		$capture = static function ( $wp_error ) use ( &$error ) {
-			$error = $wp_error->get_error_message();
+			$error = Mailhouse_Log::redact( $wp_error->get_error_message() );
 		};
 
 		add_action( 'wp_mail_failed', $capture );

@@ -134,6 +134,11 @@ abstract class Mailhouse_Provider {
 	 * @throws PHPMailer\PHPMailer\Exception Always.
 	 */
 	protected function fail( $message ) {
+		// The provider's own words, which go on to the log, the alert and
+		// the test-send answer. Scrubbed here once, at the source, as well
+		// as at each of those.
+		$message = Mailhouse_Settings::scrub( (string) $message );
+
 		if ( ! Mailhouse_Mailer::has_result() ) {
 			Mailhouse_Mailer::set_result(
 				array_merge(

@@ -192,12 +192,14 @@ $config    = base64_encode( wp_json_encode( array( 'tags' => 'Form harness', 're
 $signature = hash_hmac( 'sha256', $config, wp_salt( 'mailhouse_form' ) );
 $address   = 'form-harness-' . wp_generate_password( 6, false ) . '@example.com';
 $address   = strtolower( $address );
+$mh_t      = time() - 10;
 
 $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'mailhouse_nonce'     => wp_create_nonce( 'mailhouse_subscribe' ),
 		'email'               => $address,
 		'first_name'          => 'Grace',
@@ -227,7 +229,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'bot@example.com',
 		'consent'             => '1',
 		'mailhouse_website'   => 'http://spam.example',
@@ -237,11 +240,13 @@ $result = submit(
 check( 'honeypot answers exactly like success', false !== strpos( $result, 'mailhouse=ok' ), $result );
 check( 'honeypot creates nothing', Mailhouse_Subscribers::count() === $before );
 
+$mh_now = time();
 $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time(),
+		'mailhouse_time'      => $mh_now,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_now ),
 		'email'               => 'fast@example.com',
 		'consent'             => '1',
 	)
@@ -254,7 +259,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => 'forged',
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'forged@example.com',
 		'consent'             => '1',
 	)
@@ -266,7 +272,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'no-consent@example.com',
 	)
 );
@@ -277,7 +284,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'not-an-address',
 		'consent'             => '1',
 	)
@@ -290,6 +298,47 @@ echo "== Opt-in pages ==\n";
 $subscriber = Mailhouse_Subscribers::get_by_email( $address );
 
 check( 'confirm URL uses a real path', false !== strpos( Mailhouse_Optin::confirm_url( $subscriber ), $subscriber->confirm_key ) );
+
+echo "== Email design preview ==\n";
+
+// Until 1.7.1 the hook was added after an exit and never registered, so the
+// button led to an empty admin-post.php page.
+$preview_settings = new Mailhouse_Admin_Settings();
+check( 'the preview handler is registered', false !== has_action( 'admin_post_mailhouse_preview_template', array( $preview_settings, 'preview' ) ) );
+
+$_GET = array( 'page' => 'mailhouse-settings', 'tab' => 'design' );
+ob_start();
+$preview_settings->render();
+$design_tab = (string) ob_get_clean();
+$_GET       = array();
+check( 'the Email design tab links to that handler, with a nonce', 1 === preg_match( '#href="[^"]*admin-post\.php\?action=mailhouse_preview_template(?:&amp;|&\#038;)_wpnonce=[a-f0-9]{10}"#', $design_tab ) );
+
+/**
+ * Run the preview request in its own process, since the handler exits.
+ *
+ * @param string $extra Extra argument for the helper.
+ * @return array{0:int,1:string} Exit status and output.
+ */
+function mailhouse_preview_request( $extra = '' ) {
+	$args = array( PHP_BINARY, __DIR__ . '/helpers/preview-request.php', (string) get_current_user_id() );
+
+	if ( '' !== $extra ) {
+		$args[] = $extra;
+	}
+
+	$proc = proc_open( $args, array( 1 => array( 'pipe', 'w' ), 2 => array( 'pipe', 'w' ) ), $pipes );
+	$out  = (string) stream_get_contents( $pipes[1] );
+	fclose( $pipes[1] );
+	fclose( $pipes[2] );
+
+	return array( proc_close( $proc ), $out );
+}
+
+list( $preview_status, $preview_page ) = mailhouse_preview_request();
+check( 'pressing it shows the sample email', 0 === $preview_status && false !== strpos( $preview_page, '<html' ) && false !== strpos( $preview_page, 'A heading looks like this' ) && false !== strpos( $preview_page, 'A button looks like this' ), $preview_status . ' ' . substr( $preview_page, 0, 200 ) );
+
+list( , $preview_page ) = mailhouse_preview_request( 'bad-nonce' );
+check( 'and not without a valid nonce', false === strpos( $preview_page, 'A heading looks like this' ), substr( $preview_page, 0, 200 ) );
 
 echo "\n== Cleanup ==\n";
 

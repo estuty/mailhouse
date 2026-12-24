@@ -584,7 +584,8 @@ class Mailhouse_Mailer {
 			'outcome'    => in_array( $result['outcome'], array( 'accepted', 'rejected', 'ambiguous' ), true ) ? $result['outcome'] : 'ambiguous',
 			'permanent'  => 'rejected' === $result['outcome'] && (bool) $result['permanent'],
 			'message_id' => trim( (string) $result['message_id'], " \t\n\r<>" ),
-			'error'      => (string) $result['error'],
+			// Kept on the send record and reported to Mailhouse Central.
+			'error'      => Mailhouse_Log::redact( (string) $result['error'] ),
 		);
 	}
 

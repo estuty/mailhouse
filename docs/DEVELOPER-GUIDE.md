@@ -130,6 +130,8 @@ both run it.
 | `mailhouse_campaign_queued` | A campaign is queued | `int $campaign_id, int $queued` |
 | `mailhouse_campaign_finished` | Its last message goes out | `int $campaign_id, array $stats` |
 | `mailhouse_phpmailer` | Just before send | `PHPMailer $mail, ?Mailhouse_Provider $provider` |
+| `mailhouse_optin_render` | A confirm, unsubscribe or preferences page is about to be printed, and the request to end | `string $title, string $body, int $status` |
+| `mailhouse_optin_plain` | A one-click unsubscribe is about to be answered in plain text | `string $text` |
 
 ### Filters
 
@@ -324,10 +326,16 @@ things guard it:
    checked against a 15-minute clock skew, so a captured callback cannot be
    replayed for ever.
 
-Verification is skipped when no key is configured for that provider, because
-Brevo and Postmark have no signing scheme at all and refusing them would mean
-no bounce handling for those two. Where a key *is* set, an unsigned or badly
-signed callback is refused outright.
+Since 1.7.1 a provider that can sign must: a Mailgun, Resend or SendGrid
+callback is refused with 403 (`mailhouse_unsigned`) while that provider's key
+is unset, and with 403 (`mailhouse_signature`) when the signature is wrong or
+stale. `Mailhouse_Webhooks::SIGNED` maps each to its setting. A refusal for want
+of a key is recorded in the `mailhouse_webhook_refused` option (at most one
+write a minute per provider), drives an admin notice through
+`Mailhouse_Webhooks::missing_signing_keys()`, and, with failure alerts on,
+emails the alert address once a day. Brevo and Postmark have no signing scheme
+and still pass on the URL secret alone; refusing them would mean no bounce
+handling for those two.
 
 Each provider's payload is normalised to a list of
 `array( 'email', 'type', 'reason', 'message_id', 'event_id', 'occurred_at' )`,
@@ -759,7 +767,7 @@ as any update was, unchecked. Every release after that is checked.
 
 ## Tests
 
-Eight scripts under `tests/`, run against a real WordPress rather than mocks —
+Scripts under `tests/`, run against a real WordPress rather than mocks —
 the things worth checking here are `dbDelta` actually creating the tables, a
 rewrite rule actually matching, and PHPMailer actually assembling a message,
 all of which a mock would get wrong.
@@ -774,7 +782,15 @@ php tests/test-branding.php  # theme colours, the design, the popup
 php tests/test-updates.php   # the update check, start to finish
 php tests/test-signed-updates.php  # nothing installs unless it is signed
 php tests/test-foundations.php  # change hooks, revisions, the queue claim, send results
+php tests/test-security.php  # email links need a POST, signed form time, CAPTCHA, SMTP
+                             # password guard, log redaction, credential scrubbing, erasure
+php tests/test-central*.php  # the Mailhouse Central connection, one script per area
 ```
+
+`tests/helpers/webhook-signing.php` signs test callbacks the way Mailgun,
+Resend and SendGrid sign real ones, with keys made fresh for each run. Any test
+that drives one of those three through `Mailhouse_Webhooks::process()` needs
+it, since unsigned callbacks from them are refused.
 
 `test-foundations.php` includes a race: two PHP processes started on the same
 tick, each claiming rows seven at a time out of five hundred until none are

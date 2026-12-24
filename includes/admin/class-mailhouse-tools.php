@@ -229,26 +229,20 @@ class Mailhouse_Tools {
 			return __( 'not available on these transports', 'mailhouse' );
 		}
 
-		$signing = array(
-			'mailgun'  => 'webhook_mailgun_key',
-			'resend'   => 'webhook_resend_secret',
-			'sendgrid' => 'webhook_sendgrid_key',
-		);
-
 		$parts = array();
 
 		foreach ( $streams as $id => $label ) {
-			if ( ! isset( $signing[ $id ] ) ) {
+			if ( ! isset( Mailhouse_Webhooks::SIGNED[ $id ] ) ) {
 				/* translators: %s: provider name. */
 				$parts[] = sprintf( __( '%s ready (cannot sign callbacks)', 'mailhouse' ), $label );
 				continue;
 			}
 
-			$parts[] = '' !== (string) mailhouse_option( $signing[ $id ], '' )
+			$parts[] = Mailhouse_Webhooks::has_signing_key( $id )
 				/* translators: %s: provider name. */
 				? sprintf( __( '%s ready, signature checking on', 'mailhouse' ), $label )
 				/* translators: %s: provider name. */
-				: sprintf( __( '%s ready, no signing key set', 'mailhouse' ), $label );
+				: sprintf( __( '%s NOT ready: no signing key set, callbacks are refused', 'mailhouse' ), $label );
 		}
 
 		return implode( '; ', $parts );

@@ -1020,39 +1020,16 @@ class Mailhouse_Central_Commands {
 	 * @return array{queue:int,log:int} How many records of each kind were dealt with.
 	 */
 	public static function forget( $id, $email = '' ) {
-		global $wpdb;
-
-		$id    = (int) $id;
-		$email = (string) $email;
-		$done  = array(
-			'queue' => 0,
-			'log'   => 0,
-		);
-
-		if ( $id <= 0 ) {
-			return $done;
+		if ( (int) $id <= 0 ) {
+			return array(
+				'queue' => 0,
+				'log'   => 0,
+			);
 		}
 
-		$queue = Mailhouse_Install::table( 'queue' );
-		$log   = Mailhouse_Install::table( 'log' );
-
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		// What a campaign from the centre holds for them stays, as not
-		// sent, and loses the address with every other row below.
-		$done['queue'] += Mailhouse_Queue::withdraw_remote( $id, __( 'No longer on the list.', 'mailhouse' ) );
-		$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$queue} WHERE subscriber_id = %d AND status IN ('pending', 'sending') AND remote_job_id IS NULL", $id ) );
-		$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$queue} SET email = '', error = NULL, bounce_reason = NULL WHERE subscriber_id = %d AND ( email <> '' OR error IS NOT NULL OR bounce_reason IS NOT NULL )", $id ) );
-
-		if ( '' !== $email ) {
-			// The address alone as well: a confirmation message is logged
-			// before there is a subscriber to log it against.
-			$done['log'] += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$log} WHERE subscriber_id = %d OR to_email = %s", $id, $email ) );
-		} else {
-			$done['log'] += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$log} WHERE subscriber_id = %d", $id ) );
-		}
-		// phpcs:enable
-
-		return $done;
+		// The same clearing WordPress's own eraser does, since 1.7.1 (it
+		// used to stop at the list row).
+		return Mailhouse_Subscribers::forget_sends( (int) $id, (string) $email );
 	}
 
 	/**
