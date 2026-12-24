@@ -60,7 +60,16 @@ not just whether it worked.
 > `MAILHOUSE_POSTMARK_TOKEN`, `MAILHOUSE_RESEND_KEY`, `MAILHOUSE_SES_SECRET_KEY`,
 > `MAILHOUSE_MAILJET_SECRET`, `MAILHOUSE_SPARKPOST_KEY`, `MAILHOUSE_SMTP2GO_KEY`,
 > `MAILHOUSE_ELASTICEMAIL_KEY`, `MAILHOUSE_MAILERSEND_KEY`,
-> `MAILHOUSE_ZEPTOMAIL_TOKEN` and `MAILHOUSE_MANDRILL_KEY`.
+> `MAILHOUSE_ZEPTOMAIL_TOKEN`, `MAILHOUSE_MANDRILL_KEY` and
+> `MAILHOUSE_CAPTCHA_SECRET`.
+
+> **Changing the SMTP server needs the password again.** Since 1.7.1, a save
+> that changes the SMTP host, port, encryption, TLS upgrade or username must
+> carry the password too (the same one, or a new one). Otherwise anyone who got
+> hold of an admin session could point the transport at their own server and
+> collect the saved password with the next email. The rest of the tab is saved
+> either way, and the screen says what was held back. With the password in
+> `wp-config.php`, change the server in the same sitting as the constant.
 
 ### Email design
 
@@ -158,6 +167,20 @@ the log, but password reset links and order details then sit in the database
 until the retention window passes. Turn it on while debugging; turn it off
 after.
 
+The log never keeps a subscriber's personal links: the key in every confirm,
+unsubscribe and preferences link is replaced with `[redacted]` in the headers,
+the saved message and the error, whatever the permalink setting. Any API key or
+password the site has saved is replaced with `[secret]` if a provider's error
+repeats it. Resending a newsletter from the log fills the recipient's own links
+back in from their subscriber record; a message with personal links that went
+to several people, or to someone no longer on the list, is not resent.
+
+A personal data erasure request (**Tools → Erase Personal Data**) removes the
+subscriber and also the log entries addressed to them, takes the address off
+send records (the counts stay), and replaces it with `[erased]` anywhere else
+the log mentions it — also for someone who was never a subscriber but was sent
+mail, such as a password reset.
+
 ---
 
 ### Bounces and complaints
@@ -194,11 +217,26 @@ MailerSend, ZeptoMail, Mailchimp Transactional — can report bounces too, but
 Mailhouse does not parse their callback formats yet. SMTP and PHP mail have no
 callbacks at all; that is one of the better arguments for using a mail API.
 
-**Then set the signing key.** Mailgun, Resend and SendGrid can sign what they
-send, and the fields are right below the endpoint. Without a signature, the
-only thing protecting the endpoint is the secret in the URL — and anyone who
-learns that URL could mark your subscribers as bounced, which is a quiet way of
-cutting people off your list. Set the key where one exists.
+**Then set the signing key — for Mailgun, Resend and SendGrid it is
+required.** Those three sign what they send, and the fields are right below
+the endpoint:
+
+| Provider | Field | Where to find it |
+|---|---|---|
+| Mailgun | Mailgun webhook signing key | Sending → Webhooks, "HTTP webhook signing key" |
+| Resend | Resend signing secret | Webhooks → your webhook, the `whsec_…` value |
+| SendGrid | SendGrid verification key | Settings → Mail Settings → Event Webhook: turn on **Signed Event Webhook**, then copy the public key it shows |
+
+Since 1.7.1 Mailhouse refuses their callbacks until the key is set. Without a
+signature the only thing protecting the endpoint is the secret in the URL, and
+anyone who learns that URL could mark your subscribers as bounced — a quiet
+way of cutting people off your list. Mailhouse's own screens warn while the
+key for the transport in use is missing. Once that provider's reports are
+actually being turned away, a red notice on every admin screen names it, and
+with failure alerts on the alert address is emailed (at most once a day).
+**Tools → Status** says "NOT ready" for it either way. Until the key is set, bounced addresses simply
+stay on the list. Brevo and Postmark have no signing scheme and work on the
+URL secret alone, as before.
 
 If a URL ever leaks, **Replace the key**. Every endpoint already saved in a
 provider dashboard stops working until you paste the new one in, so do it in
@@ -259,10 +297,20 @@ the same tab.
 
 1. They are stored as **pending**.
 2. They get the confirmation email. Nothing else is sent until they click.
-3. Clicking makes them **subscribed**, and the welcome email goes out.
+3. The link opens a page with one button, **Yes, sign me up**. Pressing it
+   makes them **subscribed**, and the welcome email goes out.
 4. They land on your site with a short message over the top confirming it
    worked, in your brand colours. It closes with Escape, a click outside, or
    the button.
+
+Why a button rather than the link doing it: corporate mail scanners and link
+previewers open every link in a message, sometimes before the reader has seen
+it. Since 1.7.1 opening a link from an email changes nothing — neither the
+confirmation link nor the unsubscribe link. The unsubscribe link likewise
+shows **Yes, unsubscribe me**. The unsubscribe button that Gmail, Apple Mail
+and others show at the top of the message (one-click unsubscribe, RFC 8058)
+still works straight away, with no page. The old "Ask for confirmation before
+unsubscribing" setting is gone, since the button is now always there.
 
 Somebody who has just confirmed is as interested as they will ever be, so the
 site is a better place to leave them than a page with nothing on it. If you
@@ -280,6 +328,19 @@ does not.
 The form answers with the same message whether the address was new, already
 subscribed, or a bot tripping the honeypot. That is deliberate: any difference
 would let a stranger use your form to test who is on your list.
+
+**Spam protection.** Every form carries a hidden trap field and the time it was
+shown, signed so it cannot be made up; a form sent back within two seconds, or
+without that signed time, is not taken. A page served from a cache keeps
+working: the signed time has no expiry, and a page cached before 1.7.1 fetches
+one when it loads. (Without JavaScript, such a page asks the visitor to reload
+it — purge the page cache after updating to avoid that.) For more, pick a
+CAPTCHA under **Settings → Signups → Spam protection** — Cloudflare
+Turnstile, hCaptcha or Google reCAPTCHA v2 — and paste the site key and secret
+key from that service. It switches on once both keys are saved. While the
+service cannot be reached, signups are refused with a message rather than
+waved through. The widget loads from the service, so mention it in your privacy
+policy.
 
 ### Tags
 

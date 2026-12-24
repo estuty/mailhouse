@@ -250,6 +250,9 @@ function mailhouse_log_debug( $message, $context = null ) {
 		$message .= ' ' . wp_json_encode( $context );
 	}
 
+	// What reaches here is mostly a transport's own error text.
+	$message = class_exists( 'Mailhouse_Log' ) ? Mailhouse_Log::redact( $message ) : $message;
+
 	error_log( '[Mailhouse] ' . $message ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
 }
 

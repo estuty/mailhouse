@@ -15,7 +15,7 @@ class Mailhouse_Install {
 	/**
 	 * Schema version. Bumped whenever a CREATE TABLE below changes.
 	 */
-	const DB_VERSION = '1.7.0';
+	const DB_VERSION = '1.7.1';
 
 	/**
 	 * Option holding the installed schema version.
@@ -89,6 +89,8 @@ class Mailhouse_Install {
 		}
 
 		global $wpdb;
+
+		$previous = (string) get_option( self::DB_OPTION, '' );
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -305,6 +307,13 @@ class Mailhouse_Install {
 
 		// Added in 1.1.0, so it runs on upgrades too, not just new installs.
 		Mailhouse_Emails::create_default_new_post();
+
+		// Before 1.7.1 the log kept subscriber keys from plain-permalink
+		// links, and from links in saved bodies and errors in either form.
+		// Taken out of what is already there; a large log is finished by cron.
+		if ( '' !== $previous && version_compare( $previous, '1.7.1', '<' ) ) {
+			Mailhouse_Log::redact_existing();
+		}
 
 		update_option( self::DB_OPTION, self::DB_VERSION );
 	}

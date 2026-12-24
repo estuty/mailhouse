@@ -14,6 +14,7 @@
  */
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/helpers/webhook-signing.php';
 
 global $wpdb;
 
@@ -148,7 +149,7 @@ Mailhouse_Settings::set(
 
 echo "== Schema ==\n";
 
-check( 'schema version is 1.7.0', '1.7.0' === Mailhouse_Install::DB_VERSION && '1.7.0' === get_option( 'mailhouse_db_version' ), (string) get_option( 'mailhouse_db_version' ) );
+check( 'schema version is 1.7.1', '1.7.1' === Mailhouse_Install::DB_VERSION && '1.7.1' === get_option( 'mailhouse_db_version' ), (string) get_option( 'mailhouse_db_version' ) );
 check( 'subscribers have a revision', mhf_has_column( 'subscribers', 'revision' ) );
 
 foreach ( array( 'claim_token', 'claimed_at', 'provider_message_id', 'remote_job_id', 'reported' ) as $column ) {
@@ -178,7 +179,7 @@ check( 'a second request stands back while one is upgrading', ! mhf_has_column( 
 update_option( 'mailhouse_install_lock', time() - 600, false );
 Mailhouse_Install::maybe_install();
 check( 'a stale lock does not block the upgrade for ever', mhf_has_column( 'subscribers', 'revision' ) );
-check( 'the version is recorded', '1.7.0' === get_option( 'mailhouse_db_version' ) );
+check( 'the version is recorded', '1.7.1' === get_option( 'mailhouse_db_version' ) );
 check( 'the lock is released', false === get_option( 'mailhouse_install_lock' ) );
 
 echo "\n== Changes to a subscriber are observable ==\n";
@@ -816,7 +817,7 @@ $capture  = static function ( $events ) use ( &$captured ) {
 };
 add_filter( 'mailhouse_webhook_events', $capture );
 
-Mailhouse_Settings::set( array( 'webhook_mailgun_key' => '', 'webhook_resend_secret' => '', 'webhook_sendgrid_key' => '' ) );
+mailhouse_test_use_signing_keys();
 Mailhouse_Settings::flush();
 
 $payloads = array(
@@ -844,7 +845,12 @@ $payloads = array(
 
 foreach ( $payloads as $provider_id => $case ) {
 	$captured = array();
-	Mailhouse_Webhooks::process( $provider_id, wp_json_encode( $case[0] ) );
+	mailhouse_test_process_signed( $provider_id, wp_json_encode( $case[0] ) );
+
+	// A signed Resend call carries its event id in the svix-id header.
+	if ( 'resend' === $provider_id ) {
+		$case[1][1] = (string) $_SERVER['HTTP_SVIX_ID'];
+	}
 
 	$event = $captured ? $captured[0] : array();
 

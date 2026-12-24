@@ -46,6 +46,8 @@ delete_option( 'mailhouse_db_version' );
 delete_option( 'mailhouse_installed' );
 delete_option( 'mailhouse_key' );
 delete_option( 'mailhouse_webhook_key' );
+delete_option( 'mailhouse_webhook_refused' );
+delete_option( 'mailhouse_log_redact_after' );
 delete_option( 'mailhouse_new_post_seeded' );
 delete_option( 'mailhouse_install_lock' );
 delete_option( 'mailhouse_central' );
@@ -65,4 +67,5 @@ $wpdb->query(
 wp_clear_scheduled_hook( 'mailhouse_process_queue' );
 wp_clear_scheduled_hook( 'mailhouse_daily_maintenance' );
 wp_clear_scheduled_hook( 'mailhouse_post_digest' );
+wp_clear_scheduled_hook( 'mailhouse_redact_log' );
 wp_unschedule_hook( 'mailhouse_send_confirmation' );

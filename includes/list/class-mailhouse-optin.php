@@ -147,11 +147,46 @@ class Mailhouse_Optin {
 	}
 
 	/**
+	 * Whether this request is a POST.
+	 *
+	 * @return bool
+	 */
+	protected static function is_post() {
+		return 'POST' === ( isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '' );
+	}
+
+	/**
+	 * A one-button form that posts back to the link it was opened from.
+	 *
+	 * Opening a link from an email changes nothing; pressing this does. Mail
+	 * scanners and link previewers fetch every link in a message with a GET,
+	 * some of them before the reader has seen the message at all, so a GET
+	 * that confirmed or unsubscribed would act on their say-so. They do not
+	 * submit forms.
+	 *
+	 * No nonce: the reader is not logged in, and the key in the URL is what
+	 * proves the request is theirs. A nonce would only make the button fail
+	 * on a page served from a cache.
+	 *
+	 * @param string $action The URL to post to.
+	 * @param string $field  Name of the hidden field that marks the post.
+	 * @param string $label  Button text.
+	 * @return string
+	 */
+	protected static function button_form( $action, $field, $label ) {
+		return '<form method="post" action="' . esc_url( $action ) . '">' .
+			'<input type="hidden" name="' . esc_attr( $field ) . '" value="1" />' .
+			'<p><button type="submit" class="mailhouse-button">' . esc_html( $label ) . '</button></p>' .
+			'</form>';
+	}
+
+	/**
 	 * Confirm a pending subscription.
 	 *
-	 * A key that has already been used is not an error worth showing: the
-	 * usual cause is a mail client prefetching the link, or the person
-	 * clicking twice.
+	 * Opening the link shows a button; pressing it confirms (since 1.7.1;
+	 * before that the GET itself confirmed). A key that has already been used
+	 * is not an error worth showing: the usual cause is a mail client
+	 * prefetching the link, or the person clicking twice.
 	 *
 	 * @param string $key Confirmation key.
 	 * @return void
@@ -171,6 +206,19 @@ class Mailhouse_Optin {
 				__( 'This link has expired', 'mailhouse' ),
 				'<p>' . esc_html__( 'It may already have been used. If you are still not receiving anything, sign up again.', 'mailhouse' ) . '</p>',
 				410
+			);
+		}
+
+		if ( ! self::is_post() ) {
+			self::render(
+				__( 'Confirm your subscription', 'mailhouse' ),
+				'<p>' . sprintf(
+					/* translators: %s: email address. */
+					esc_html__( 'Press the button to start receiving the newsletter at %s.', 'mailhouse' ),
+					'<strong>' . esc_html( $subscriber->email ) . '</strong>'
+				) . '</p>' .
+				self::button_form( self::confirm_url( $subscriber ), 'mailhouse_confirm', __( 'Yes, sign me up', 'mailhouse' ) ) .
+				'<p>' . esc_html__( 'If you did not ask for this, close this page and nothing more will be sent.', 'mailhouse' ) . '</p>'
 			);
 		}
 
@@ -199,21 +247,33 @@ class Mailhouse_Optin {
 	/**
 	 * Remove somebody from the list.
 	 *
+	 * Three ways in. A GET -- someone, or something, opening the link --
+	 * shows a button and changes nothing. A POST from that button
+	 * unsubscribes and shows a page. Any other POST is RFC 8058 one-click:
+	 * the mail program's own unsubscribe button, answered in plain text.
+	 *
+	 * Until 1.7.1 the GET itself unsubscribed unless the site had turned on a
+	 * confirmation step, and that step was a second GET link, which a scanner
+	 * following every link in the page would follow as well.
+	 *
 	 * @param string $key Management key.
 	 * @return void
 	 */
 	protected function handle_unsubscribe( $key ) {
 		$subscriber = Mailhouse_Subscribers::get_by_key( 'manage_key', $key );
+		$post       = self::is_post();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- the key in the URL authenticates; see button_form().
+		$from_page = $post && ! empty( $_POST['mailhouse_unsubscribe'] );
 
 		// RFC 8058: the mail client POSTs here when the reader uses the
 		// unsubscribe button the inbox itself renders. No page, no
 		// confirmation step, just do it.
-		$one_click = 'POST' === ( isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '' );
+		$one_click = $post && ! $from_page;
 
 		if ( ! $subscriber ) {
 			if ( $one_click ) {
-				status_header( 200 );
-				exit;
+				self::finish_plain( '' );
 			}
 
 			self::render(
@@ -225,17 +285,21 @@ class Mailhouse_Optin {
 
 		if ( $one_click ) {
 			Mailhouse_Subscribers::unsubscribe( $subscriber, 'one_click' );
-			status_header( 200 );
-			header( 'Content-Type: text/plain; charset=utf-8' );
-			echo "Unsubscribed\n";
-			exit;
+			self::finish_plain( "Unsubscribed\n" );
 		}
 
-		// A single GET click is enough unless the site asked for a confirm
-		// step. Some corporate mail scanners follow every link in a message,
-		// which is the argument for the extra click.
-		if ( mailhouse_option( 'unsubscribe_confirm' ) && empty( $_GET['confirm'] ) ) {
-			$url = add_query_arg( 'confirm', '1', self::unsubscribe_url( $subscriber ) );
+		if ( ! $from_page ) {
+			if ( 'unsubscribed' === $subscriber->status ) {
+				self::render(
+					__( 'You are not on the list', 'mailhouse' ),
+					'<p>' . sprintf(
+						/* translators: %s: email address. */
+						esc_html__( '%s is already unsubscribed. Nothing further will be sent.', 'mailhouse' ),
+						'<strong>' . esc_html( $subscriber->email ) . '</strong>'
+					) . '</p>' .
+					'<p><a href="' . esc_url( self::preferences_url( $subscriber ) ) . '">' . esc_html__( 'Changed your mind?', 'mailhouse' ) . '</a></p>'
+				);
+			}
 
 			self::render(
 				__( 'Unsubscribe?', 'mailhouse' ),
@@ -244,7 +308,7 @@ class Mailhouse_Optin {
 					esc_html__( 'Stop sending the newsletter to %s?', 'mailhouse' ),
 					'<strong>' . esc_html( $subscriber->email ) . '</strong>'
 				) . '</p>' .
-				'<p><a class="mailhouse-button" href="' . esc_url( $url ) . '">' . esc_html__( 'Yes, unsubscribe me', 'mailhouse' ) . '</a></p>'
+				self::button_form( self::unsubscribe_url( $subscriber ), 'mailhouse_unsubscribe', __( 'Yes, unsubscribe me', 'mailhouse' ) )
 			);
 		}
 
@@ -259,6 +323,30 @@ class Mailhouse_Optin {
 			) . '</p>' .
 			'<p><a href="' . esc_url( self::preferences_url( $subscriber ) ) . '">' . esc_html__( 'Changed your mind?', 'mailhouse' ) . '</a></p>'
 		);
+	}
+
+	/**
+	 * Answer a one-click unsubscribe in plain text and stop.
+	 *
+	 * @param string $text Response body; empty for none.
+	 * @return void
+	 */
+	protected static function finish_plain( $text ) {
+		/**
+		 * Fires just before a plain-text answer is sent and the request ends.
+		 *
+		 * @param string $text Response body.
+		 */
+		do_action( 'mailhouse_optin_plain', $text );
+
+		status_header( 200 );
+
+		if ( '' !== $text ) {
+			header( 'Content-Type: text/plain; charset=utf-8' );
+			echo esc_html( $text );
+		}
+
+		exit;
 	}
 
 	/**
@@ -403,6 +491,15 @@ class Mailhouse_Optin {
 	 * @return void
 	 */
 	public static function render( $title, $body, $status = 200 ) {
+		/**
+		 * Fires just before a standalone page is printed and the request ends.
+		 *
+		 * @param string $title  Page title.
+		 * @param string $body   Page body, already escaped.
+		 * @param int    $status HTTP status.
+		 */
+		do_action( 'mailhouse_optin_render', $title, $body, $status );
+
 		status_header( $status );
 		header( 'X-Robots-Tag: noindex, nofollow', true );
 

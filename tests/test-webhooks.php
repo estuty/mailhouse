@@ -13,6 +13,7 @@
  */
 
 require __DIR__ . '/bootstrap.php';
+require __DIR__ . '/helpers/webhook-signing.php';
 
 global $wpdb;
 
@@ -85,6 +86,100 @@ $rotated = Mailhouse_Webhooks::rotate_key();
 check( 'rotating produces a different key', $rotated !== $key );
 check( 'the old key stops working', ! Mailhouse_Webhooks::authenticates( $key ) );
 
+echo "== Providers that sign must sign (1.7.1) ==\n";
+
+Mailhouse_Settings::set( array( 'webhook_mailgun_key' => '', 'webhook_resend_secret' => '', 'webhook_sendgrid_key' => '', 'mailer' => 'mailgun', 'campaign_mailer' => '', 'alerts_enabled' => true, 'alerts_email' => 'alerts@example.com' ) );
+Mailhouse_Settings::flush();
+delete_option( Mailhouse_Webhooks::REFUSED_OPTION );
+delete_transient( 'mailhouse_webhook_alert_mailgun' );
+
+$alerts = array();
+$alert_catcher = static function ( $null, $atts ) use ( &$alerts ) {
+	$alerts[] = $atts;
+
+	return true;
+};
+add_filter( 'pre_wp_mail', $alert_catcher, 0, 2 );
+
+$victim    = mailhouse_fixture( 'unsigned' );
+$created[] = $victim;
+
+check( 'before anything calls, the provider in use is listed as missing its key', array( 'mailgun' ) === array_keys( Mailhouse_Webhooks::missing_signing_keys() ) && 0 === Mailhouse_Webhooks::missing_signing_keys()['mailgun']['refused_at'] );
+
+require_once ABSPATH . 'wp-admin/includes/admin.php';
+wp_set_current_user( (int) get_users( array( 'role' => 'administrator', 'number' => 1, 'fields' => 'ID' ) )[0] );
+
+/**
+ * The admin notices on one screen.
+ *
+ * @param string $screen Screen id.
+ * @return string
+ */
+function mailhouse_notices_on( $screen ) {
+	set_current_screen( $screen );
+	ob_start();
+	( new Mailhouse_Admin() )->notices();
+
+	return (string) ob_get_clean();
+}
+
+check( 'while nothing has been refused, other admin screens are left alone', false === strpos( mailhouse_notices_on( 'dashboard' ), 'signing key' ) );
+check( 'and Mailhouse\'s own screens warn', false !== strpos( mailhouse_notices_on( 'toplevel_page_mailhouse' ), 'notice-warning"><p>If Mailgun sends bounce and complaint reports' ) );
+
+$unsigned = array(
+	'mailgun'  => mailhouse_mailgun_payload( 'failed', $victim->email, 'permanent' ),
+	'resend'   => wp_json_encode( array( 'type' => 'email.bounced', 'data' => array( 'to' => array( $victim->email ), 'bounce' => array( 'type' => 'Permanent' ) ) ) ),
+	'sendgrid' => wp_json_encode( array( array( 'email' => $victim->email, 'event' => 'bounce', 'type' => 'bounce' ) ) ),
+);
+
+foreach ( $unsigned as $provider_id => $body ) {
+	$result = Mailhouse_Webhooks::process( $provider_id, $body );
+	check( "$provider_id: an unsigned callback is refused when no key is set", is_wp_error( $result ) && 'mailhouse_unsigned' === $result->get_error_code(), is_wp_error( $result ) ? $result->get_error_code() : wp_json_encode( $result ) );
+}
+
+check( 'and the subscriber is untouched', 'subscribed' === mailhouse_status_of( $victim ) );
+
+$refused = get_option( Mailhouse_Webhooks::REFUSED_OPTION );
+check( 'each refusal is recorded, for the admin notice', is_array( $refused ) && 3 === count( $refused ) && $refused['mailgun'] >= time() - 5 );
+
+$missing = Mailhouse_Webhooks::missing_signing_keys();
+check( 'a provider that called is listed even when it is not the one sending', array( 'mailgun', 'resend', 'sendgrid' ) === array_keys( $missing ), wp_json_encode( array_keys( $missing ) ) );
+check( 'with when it was last turned away', $missing['sendgrid']['refused_at'] >= time() - 5 );
+
+$mailgun_alerts = array_filter(
+	$alerts,
+	static function ( $atts ) {
+		return false !== strpos( (string) $atts['subject'], 'Bounce reports are being turned away' ) && false !== strpos( (string) $atts['message'], 'Mailgun' );
+	}
+);
+check( 'with failure alerts on, the alert address is told', 1 === count( $mailgun_alerts ) && 'alerts@example.com' === reset( $mailgun_alerts )['to'], wp_json_encode( $alerts ) );
+
+Mailhouse_Webhooks::process( 'mailgun', $unsigned['mailgun'] );
+check( 'once a day, not once a callback', 1 === count( array_filter( $alerts, static function ( $atts ) { return false !== strpos( (string) $atts['message'], 'Mailgun' ); } ) ) );
+
+$result = Mailhouse_Webhooks::process( 'brevo', wp_json_encode( array( 'event' => 'delivered', 'email' => $victim->email ) ) );
+check( 'Brevo, which cannot sign, is still accepted on the URL key', is_array( $result ) );
+
+remove_filter( 'pre_wp_mail', $alert_catcher, 0 );
+
+// Once reports are being turned away, it is said on any admin screen.
+$notice = mailhouse_notices_on( 'dashboard' );
+check( 'the admin is shown which keys to set, on every screen', false !== strpos( $notice, 'notice-error"><p>Mailhouse is turning away bounce and complaint reports from Mailgun' ) && false !== strpos( $notice, 'from SendGrid' ) && false !== strpos( $notice, 'Set the signing key' ), $notice );
+
+mailhouse_test_use_signing_keys();
+check( 'with the keys set, nothing is missing', array() === Mailhouse_Webhooks::missing_signing_keys() );
+check( 'and the notice goes', false === strpos( mailhouse_notices_on( 'dashboard' ) . mailhouse_notices_on( 'toplevel_page_mailhouse' ), 'Set the signing key' ) );
+
+$result = mailhouse_test_process_signed( 'sendgrid', $unsigned['sendgrid'] );
+check( 'a properly signed SendGrid callback (ECDSA) is accepted', is_array( $result ) && 1 === $result['applied'], is_wp_error( $result ) ? $result->get_error_message() : '' );
+check( 'and acted on', 'bounced' === mailhouse_status_of( $victim ) );
+
+Mailhouse_Settings::set( array( 'mailer' => 'php', 'alerts_enabled' => false ) );
+delete_option( Mailhouse_Webhooks::REFUSED_OPTION );
+delete_transient( 'mailhouse_webhook_alert_mailgun' );
+delete_transient( 'mailhouse_webhook_alert_resend' );
+delete_transient( 'mailhouse_webhook_alert_sendgrid' );
+
 echo "== SendGrid ==\n";
 
 $hard      = mailhouse_fixture( 'sg-hard' );
@@ -115,7 +210,7 @@ $batch = wp_json_encode(
 	)
 );
 
-$result = Mailhouse_Webhooks::process( 'sendgrid', $batch );
+$result = mailhouse_test_process_signed( 'sendgrid', $batch );
 
 check( 'a batch is parsed', is_array( $result ), is_wp_error( $result ) ? $result->get_error_message() : '' );
 check( 'opens are ignored', 3 === $result['received'], wp_json_encode( $result ) );
@@ -130,7 +225,7 @@ check( 'the log row is attributed to the subscriber', $logged && (int) $logged[0
 $blocked   = mailhouse_fixture( 'sg-blocked' );
 $created[] = $blocked;
 
-Mailhouse_Webhooks::process(
+mailhouse_test_process_signed(
 	'sendgrid',
 	wp_json_encode(
 		array(
@@ -186,8 +281,8 @@ function mailhouse_mailgun_payload( $event, $recipient, $severity = 'permanent',
 	return wp_json_encode( $payload );
 }
 
-Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'failed', $permanent->email, 'permanent' ) );
-Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'failed', $temporary->email, 'temporary' ) );
+mailhouse_test_process_signed( 'mailgun', mailhouse_mailgun_payload( 'failed', $permanent->email, 'permanent' ) );
+mailhouse_test_process_signed( 'mailgun', mailhouse_mailgun_payload( 'failed', $temporary->email, 'temporary' ) );
 
 check( 'a permanent failure retires the address', 'bounced' === mailhouse_status_of( $permanent ) );
 check( 'a temporary failure does not', 'subscribed' === mailhouse_status_of( $temporary ) );
@@ -223,7 +318,7 @@ check( 'a replayed callback from yesterday is refused', is_wp_error( $result ) )
 $result = Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'failed', $signed->email ) );
 check( 'an unsigned callback is refused once a key is set', is_wp_error( $result ) );
 
-Mailhouse_Settings::set( array( 'webhook_mailgun_key' => '' ) );
+mailhouse_test_use_signing_keys();
 
 echo "== Resend, signed the Svix way ==\n";
 
@@ -291,7 +386,7 @@ mailhouse_svix_headers( $body2, $svix_secret, time() - DAY_IN_SECONDS );
 check( 'a stale signature is refused', is_wp_error( Mailhouse_Webhooks::process( 'resend', $body2 ) ) );
 
 unset( $_SERVER['HTTP_SVIX_ID'], $_SERVER['HTTP_SVIX_TIMESTAMP'], $_SERVER['HTTP_SVIX_SIGNATURE'] );
-Mailhouse_Settings::set( array( 'webhook_resend_secret' => '' ) );
+mailhouse_test_use_signing_keys();
 
 echo "== Brevo and Postmark ==\n";
 
@@ -343,7 +438,7 @@ check( 'and clears the count of soft bounces, as a delivery through any provider
 // Resend's own word for a bounce that may pass.
 $rs_soft   = mailhouse_fixture( 'rs_soft' );
 $created[] = $rs_soft;
-Mailhouse_Webhooks::process(
+mailhouse_test_process_signed(
 	'resend',
 	wp_json_encode(
 		array(
@@ -373,19 +468,19 @@ $creeping  = mailhouse_fixture( 'creeping' );
 $created[] = $creeping;
 
 for ( $i = 1; $i <= 2; $i++ ) {
-	Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'failed', $creeping->email, 'temporary' ) );
+	mailhouse_test_process_signed( 'mailgun', mailhouse_mailgun_payload( 'failed', $creeping->email, 'temporary' ) );
 }
 
 check( 'two soft bounces leave the address alone', 'subscribed' === mailhouse_status_of( $creeping ) );
 check( 'but they are counted', 2 === (int) Mailhouse_Subscribers::get( (int) $creeping->id )->bounces );
 
-Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'delivered', $creeping->email ) );
+mailhouse_test_process_signed( 'mailgun', mailhouse_mailgun_payload( 'delivered', $creeping->email ) );
 
 check( 'a confirmed delivery clears the count', 0 === (int) Mailhouse_Subscribers::get( (int) $creeping->id )->bounces );
 check( 'and the address is still on the list', 'subscribed' === mailhouse_status_of( $creeping ) );
 
 for ( $i = 1; $i <= 3; $i++ ) {
-	Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'failed', $creeping->email, 'temporary' ) );
+	mailhouse_test_process_signed( 'mailgun', mailhouse_mailgun_payload( 'failed', $creeping->email, 'temporary' ) );
 }
 
 check( 'reaching the limit retires the address', 'bounced' === mailhouse_status_of( $creeping ) );
@@ -396,7 +491,7 @@ $forgiven  = mailhouse_fixture( 'forgiven' );
 $created[] = $forgiven;
 
 for ( $i = 1; $i <= 5; $i++ ) {
-	Mailhouse_Webhooks::process( 'mailgun', mailhouse_mailgun_payload( 'failed', $forgiven->email, 'temporary' ) );
+	mailhouse_test_process_signed( 'mailgun', mailhouse_mailgun_payload( 'failed', $forgiven->email, 'temporary' ) );
 }
 
 check( 'a limit of zero never retires on soft bounces', 'subscribed' === mailhouse_status_of( $forgiven ) );

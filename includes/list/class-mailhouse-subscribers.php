@@ -1191,23 +1191,147 @@ class Mailhouse_Subscribers {
 	 */
 	public static function erase_personal_data( $email, $page = 1 ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter
 		$subscriber = self::get_by_email( $email );
+		$removed    = false;
 
-		if ( ! $subscriber ) {
-			return array(
-				'items_removed'  => false,
-				'items_retained' => false,
-				'messages'       => array(),
-				'done'           => true,
-			);
+		if ( $subscriber ) {
+			$removed = (bool) self::delete( array( (int) $subscriber->id ), 'erasure' );
 		}
 
-		self::delete( array( (int) $subscriber->id ), 'erasure' );
+		// Until 1.7.1 this stopped at the list, and answered that nothing was
+		// retained while the email log and the send records still held the
+		// address. They are cleared here too -- also for somebody who was
+		// never on the list, or has already been taken off it, and whose
+		// address is only in the log: a password reset, a contact form reply.
+		$cleared = self::forget_sends( $subscriber ? (int) $subscriber->id : 0, (string) $email );
 
 		return array(
-			'items_removed'  => true,
+			'items_removed'  => $removed || array_sum( $cleared ) > 0,
 			'items_retained' => false,
 			'messages'       => array(),
 			'done'           => true,
 		);
+	}
+
+	/**
+	 * Take a person out of what this site recorded about the mail it sent
+	 * them, for a request to be forgotten.
+	 *
+	 * The send records stay, because a campaign's counts are made of them,
+	 * but no longer say whose they were. A message still waiting to go, or
+	 * half-way out, is dropped; one a campaign from Mailhouse Central holds
+	 * stays, as not sent. The mail log's entries addressed to them go
+	 * altogether: a log entry is the address, the subject and the message.
+	 * Anywhere else the log mentions the address -- one recipient among
+	 * several, an admin notification about them, a provider's error text --
+	 * it is replaced with "[erased]".
+	 *
+	 * Found by the subscriber's number, so it works for somebody the list
+	 * has already lost, and by the address, so it works for somebody who was
+	 * never on it. Used by WordPress's eraser and by Central's erase command.
+	 *
+	 * @param int    $id    The subscriber's id on this site, or 0.
+	 * @param string $email Their address, or '' if unknown.
+	 * @return array{queue:int,log:int} How many records of each kind were dealt with.
+	 */
+	public static function forget_sends( $id, $email = '' ) {
+		global $wpdb;
+
+		$id    = max( 0, (int) $id );
+		$email = strtolower( trim( (string) $email ) );
+		$email = is_email( $email ) ? $email : '';
+		$done  = array(
+			'queue' => 0,
+			'log'   => 0,
+		);
+
+		if ( ! $id && '' === $email ) {
+			return $done;
+		}
+
+		$queue  = Mailhouse_Install::table( 'queue' );
+		$log    = Mailhouse_Install::table( 'log' );
+		$reason = __( 'No longer on the list.', 'mailhouse' );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		if ( $id ) {
+			$done['queue'] += Mailhouse_Queue::withdraw_remote( $id, $reason );
+			$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$queue} WHERE subscriber_id = %d AND status IN ('pending', 'sending') AND remote_job_id IS NULL", $id ) );
+			$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$queue} SET email = '', error = NULL, bounce_reason = NULL WHERE subscriber_id = %d AND ( email <> '' OR error IS NOT NULL OR bounce_reason IS NOT NULL )", $id ) );
+		}
+
+		if ( '' !== $email ) {
+			// Rows the subscriber number no longer reaches: their row was
+			// deleted earlier without an erasure, or they signed up again
+			// under a new number.
+			$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$queue} SET status = 'skipped', error = %s, reported = 1, claim_token = NULL, claimed_at = NULL WHERE remote_job_id IS NOT NULL AND status IN ('waiting', 'pending', 'paused') AND email = %s", $reason, $email ) );
+			$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$queue} WHERE email = %s AND status IN ('pending', 'sending') AND remote_job_id IS NULL", $email ) );
+			$done['queue'] += (int) $wpdb->query( $wpdb->prepare( "UPDATE {$queue} SET email = '', error = NULL, bounce_reason = NULL WHERE email = %s", $email ) );
+
+			// The address alone as well: a confirmation message is logged
+			// before there is a subscriber to log it against, and a password
+			// reset never has one.
+			$done['log'] += $id
+				? (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$log} WHERE subscriber_id = %d OR to_email = %s", $id, $email ) )
+				: (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$log} WHERE to_email = %s", $email ) );
+
+			$done['log'] += self::erase_mentions( $email );
+		} else {
+			$done['log'] += (int) $wpdb->query( $wpdb->prepare( "DELETE FROM {$log} WHERE subscriber_id = %d", $id ) );
+		}
+		// phpcs:enable
+
+		return $done;
+	}
+
+	/**
+	 * Replace an address wherever else the email log mentions it.
+	 *
+	 * @param string $email Lower-case address.
+	 * @return int Rows changed.
+	 */
+	protected static function erase_mentions( $email ) {
+		global $wpdb;
+
+		$log  = Mailhouse_Install::table( 'log' );
+		$like = '%' . $wpdb->esc_like( $email ) . '%';
+		$done = 0;
+
+		// The address as a whole, not inside a longer one: erasing
+		// ann@example.com must leave joann@example.com and
+		// ann@example.com.au alone.
+		$pattern = '/(?<![a-z0-9.!#$%&\'*+\/=?^_`{|}~-])' . preg_quote( $email, '/' ) . '(?![a-z0-9-]|\.[a-z0-9])/i';
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, to_email, subject, error, headers, body FROM {$log} WHERE to_email LIKE %s OR subject LIKE %s OR error LIKE %s OR headers LIKE %s OR body LIKE %s", $like, $like, $like, $like, $like ) );
+
+		foreach ( $rows as $row ) {
+			$fields = array();
+
+			foreach ( array( 'to_email', 'subject', 'error', 'headers', 'body' ) as $column ) {
+				$value = (string) $row->$column;
+				$clean = (string) preg_replace( $pattern, '[erased]', $value );
+
+				if ( $clean !== $value ) {
+					$fields[ $column ] = $clean;
+				}
+			}
+
+			if ( ! $fields ) {
+				continue;
+			}
+
+			// Addressed to them alone, under a display name ("Ann <ann@...>"):
+			// the whole entry is theirs, as with an exact match.
+			if ( isset( $fields['to_email'] ) && false === strpos( $fields['to_email'], '@' ) ) {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$done += (int) $wpdb->delete( $log, array( 'id' => (int) $row->id ) );
+				continue;
+			}
+
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			$done += (int) (bool) $wpdb->update( $log, $fields, array( 'id' => (int) $row->id ) );
+		}
+
+		return $done;
 	}
 }

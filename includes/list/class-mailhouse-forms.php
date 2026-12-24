@@ -37,8 +37,149 @@ class Mailhouse_Forms {
 		add_action( 'admin_post_nopriv_mailhouse_subscribe', array( $this, 'handle' ) );
 		add_action( 'admin_post_mailhouse_subscribe', array( $this, 'handle' ) );
 
+		// A fresh timestamp for a form whose page came out of a cache older
+		// than the form's stamp field. See form.js.
+		add_action( 'wp_ajax_nopriv_mailhouse_form_stamp', array( $this, 'ajax_stamp' ) );
+		add_action( 'wp_ajax_mailhouse_form_stamp', array( $this, 'ajax_stamp' ) );
+
 		add_action( 'init', array( $this, 'register_block' ) );
 		add_action( 'wp_enqueue_scripts', array( $this, 'register_assets' ) );
+	}
+
+	/**
+	 * CAPTCHA services a form can use.
+	 *
+	 * All three take the same server-side check -- a POST of the secret and
+	 * the response to a siteverify URL, answered with `success` -- and render
+	 * themselves into any element carrying their class, so one code path
+	 * serves them all.
+	 *
+	 * @return array<string,array{label:string,script:string,class:string,field:string,verify:string}>
+	 */
+	public static function captcha_services() {
+		return array(
+			'turnstile' => array(
+				'label'  => 'Cloudflare Turnstile',
+				'script' => 'https://challenges.cloudflare.com/turnstile/v0/api.js',
+				'class'  => 'cf-turnstile',
+				'field'  => 'cf-turnstile-response',
+				'verify' => 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+			),
+			'hcaptcha'  => array(
+				'label'  => 'hCaptcha',
+				'script' => 'https://js.hcaptcha.com/1/api.js',
+				'class'  => 'h-captcha',
+				'field'  => 'h-captcha-response',
+				'verify' => 'https://api.hcaptcha.com/siteverify',
+			),
+			'recaptcha' => array(
+				'label'  => 'Google reCAPTCHA v2 (checkbox)',
+				'script' => 'https://www.google.com/recaptcha/api.js',
+				'class'  => 'g-recaptcha',
+				'field'  => 'g-recaptcha-response',
+				'verify' => 'https://www.google.com/recaptcha/api/siteverify',
+			),
+		);
+	}
+
+	/**
+	 * The CAPTCHA service in use, or null.
+	 *
+	 * Only once both keys are in: a service picked with a key missing would
+	 * otherwise either render a widget that cannot work or refuse every
+	 * signup, and a signup form that silently stops working is worse than
+	 * one without a CAPTCHA.
+	 *
+	 * @return array|null Service definition, plus `id`.
+	 */
+	public static function captcha() {
+		$id       = (string) mailhouse_option( 'captcha_provider', '' );
+		$services = self::captcha_services();
+
+		if ( ! isset( $services[ $id ] ) ) {
+			return null;
+		}
+
+		if ( '' === (string) mailhouse_option( 'captcha_site_key', '' ) || '' === (string) mailhouse_option( 'captcha_secret', '' ) ) {
+			return null;
+		}
+
+		return array_merge( $services[ $id ], array( 'id' => $id ) );
+	}
+
+	/**
+	 * Ask the CAPTCHA service whether this submission passed.
+	 *
+	 * Fails closed: a service that cannot be reached is a signup refused with
+	 * a message saying so, not one waved through.
+	 *
+	 * @param array $service From captcha().
+	 * @return bool
+	 */
+	protected static function captcha_passes( $service ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- the form's own checks are in handle().
+		$token = isset( $_POST[ $service['field'] ] ) ? sanitize_text_field( wp_unslash( $_POST[ $service['field'] ] ) ) : '';
+
+		if ( '' === $token ) {
+			return false;
+		}
+
+		$body = array(
+			'secret'   => (string) mailhouse_option( 'captcha_secret', '' ),
+			'response' => $token,
+		);
+
+		$ip = mailhouse_ip();
+
+		if ( $ip ) {
+			$body['remoteip'] = $ip;
+		}
+
+		$response = wp_remote_post(
+			$service['verify'],
+			array(
+				'timeout' => 10,
+				'body'    => $body,
+			)
+		);
+
+		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+			mailhouse_log_debug( 'CAPTCHA check could not be made', is_wp_error( $response ) ? $response->get_error_message() : wp_remote_retrieve_response_code( $response ) );
+
+			return false;
+		}
+
+		$json = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+
+		return is_array( $json ) && true === ( isset( $json['success'] ) ? $json['success'] : false );
+	}
+
+	/**
+	 * Sign the time a form was handed out.
+	 *
+	 * @param int $time Unix time.
+	 * @return string
+	 */
+	public static function stamp( $time ) {
+		return hash_hmac( 'sha256', 'time|' . (int) $time, wp_salt( 'mailhouse_form' ) );
+	}
+
+	/**
+	 * A freshly signed timestamp, for a form on a cached page.
+	 *
+	 * @return void
+	 */
+	public function ajax_stamp() {
+		nocache_headers();
+
+		$time = time();
+
+		wp_send_json(
+			array(
+				'time'  => $time,
+				'stamp' => self::stamp( $time ),
+			)
+		);
 	}
 
 	/**
@@ -59,6 +200,12 @@ class Mailhouse_Forms {
 
 			case 'limit':
 				return __( 'That is a lot of signups from one place. Try again in a few minutes.', 'mailhouse' );
+
+			case 'expired':
+				return __( 'This form has expired. Reload the page and try again.', 'mailhouse' );
+
+			case 'captcha':
+				return __( 'Please complete the spam check and try again.', 'mailhouse' );
 		}
 
 		$custom = (string) mailhouse_option( 'form_success' );
@@ -140,6 +287,19 @@ class Mailhouse_Forms {
 
 		wp_enqueue_script( 'mailhouse-form' );
 
+		// Where to fetch a fresh timestamp from, for a page served out of a
+		// cache made before the form carried a signed one.
+		if ( 0 === self::$count ) {
+			wp_localize_script( 'mailhouse-form', 'mailhouseForm', array( 'stampUrl' => admin_url( 'admin-ajax.php?action=mailhouse_form_stamp' ) ) );
+		}
+
+		$captcha = self::captcha();
+
+		if ( $captcha ) {
+			wp_enqueue_script( 'mailhouse-captcha', $captcha['script'], array(), null, array( 'in_footer' => true, 'strategy' => 'defer' ) ); // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- the service's own URL, versioned by them.
+		}
+
+		$now     = time();
 		$id      = 'mailhouse-form-' . ( ++self::$count );
 		$consent = 'yes' === $args['consent'] || true === $args['consent'];
 		$button  = '' !== $args['button'] ? $args['button'] : __( 'Subscribe', 'mailhouse' );
@@ -184,7 +344,8 @@ class Mailhouse_Forms {
 				<input type="hidden" name="action" value="mailhouse_subscribe" />
 				<input type="hidden" name="mailhouse_config" value="<?php echo esc_attr( $payload ); ?>" />
 				<input type="hidden" name="mailhouse_signature" value="<?php echo esc_attr( $signature ); ?>" />
-				<input type="hidden" name="mailhouse_time" value="<?php echo esc_attr( time() ); ?>" />
+				<input type="hidden" name="mailhouse_time" value="<?php echo esc_attr( $now ); ?>" />
+				<input type="hidden" name="mailhouse_stamp" value="<?php echo esc_attr( self::stamp( $now ) ); ?>" />
 				<?php wp_nonce_field( 'mailhouse_subscribe', 'mailhouse_nonce', false ); ?>
 
 				<?php if ( 'first' === $args['name'] || 'full' === $args['name'] ) : ?>
@@ -220,6 +381,10 @@ class Mailhouse_Forms {
 						<input type="text" name="mailhouse_website" value="" tabindex="-1" autocomplete="off" />
 					</label>
 				</p>
+
+				<?php if ( $captcha ) : ?>
+					<div class="mailhouse-form__captcha <?php echo esc_attr( $captcha['class'] ); ?>" data-sitekey="<?php echo esc_attr( (string) mailhouse_option( 'captcha_site_key', '' ) ); ?>"></div>
+				<?php endif; ?>
 
 				<p class="mailhouse-form__submit">
 					<button type="submit"><?php echo esc_html( $button ); ?></button>
@@ -273,14 +438,40 @@ class Mailhouse_Forms {
 		$config = json_decode( base64_decode( $payload ), true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode
 		$config = is_array( $config ) ? $config : array();
 
-		// A form filled in faster than a person can read it, or with the
-		// hidden field filled at all, is a bot. Both answer with the success
-		// message so the bot has nothing to learn.
-		$started = isset( $_POST['mailhouse_time'] ) ? (int) $_POST['mailhouse_time'] : 0;
-		$honey   = isset( $_POST['mailhouse_website'] ) ? trim( (string) wp_unslash( $_POST['mailhouse_website'] ) ) : '';
+		// The hidden field filled in at all is a bot, and answers with the
+		// success message so the bot has nothing to learn.
+		$honey = isset( $_POST['mailhouse_website'] ) ? trim( (string) wp_unslash( $_POST['mailhouse_website'] ) ) : '';
 
-		if ( '' !== $honey || ( $started && ( time() - $started ) < 2 ) ) {
+		if ( '' !== $honey ) {
 			$this->respond( 'ok', $ajax );
+		}
+
+		// When the form was handed out, signed so it cannot be made up. Until
+		// 1.7.1 the time was neither signed nor required, so a bot only had
+		// to leave it out to skip the check.
+		//
+		// No upper age limit: a page cache can serve the same form for days,
+		// and a stale stamp is still one that came from this site. A form
+		// with no stamp at all is one cached before 1.7.1 that form.js could
+		// not refresh, or a bot. Either way it is told to reload -- out loud,
+		// so a person on an old cached page is not silently dropped.
+		$started = isset( $_POST['mailhouse_time'] ) ? (int) $_POST['mailhouse_time'] : 0;
+		$stamp   = isset( $_POST['mailhouse_stamp'] ) ? sanitize_text_field( wp_unslash( $_POST['mailhouse_stamp'] ) ) : '';
+
+		if ( $started <= 0 || '' === $stamp || ! hash_equals( self::stamp( $started ), $stamp ) ) {
+			$this->respond( 'expired', $ajax );
+		}
+
+		// Filled in faster than a person can read it: a bot, answered like
+		// success.
+		if ( ( time() - $started ) < 2 ) {
+			$this->respond( 'ok', $ajax );
+		}
+
+		$captcha = self::captcha();
+
+		if ( $captcha && ! self::captcha_passes( $captcha ) ) {
+			$this->respond( 'captcha', $ajax );
 		}
 
 		if ( ! empty( $config['consent'] ) && empty( $_POST['consent'] ) ) {

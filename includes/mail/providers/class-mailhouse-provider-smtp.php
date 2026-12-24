@@ -106,7 +106,7 @@ class Mailhouse_Provider_SMTP extends Mailhouse_Provider {
 			'smtp_pass'       => array(
 				'label'       => __( 'Password', 'mailhouse' ),
 				'type'        => 'password',
-				'description' => __( 'Stored encrypted. For a shared or backed-up database, define MAILHOUSE_SMTP_PASS in wp-config.php instead and leave this empty.', 'mailhouse' ),
+				'description' => __( 'Stored encrypted. For a shared or backed-up database, define MAILHOUSE_SMTP_PASS in wp-config.php instead and leave this empty. Changing the host, port, encryption or username needs the password typed again.', 'mailhouse' ),
 			),
 			'smtp_timeout'    => array(
 				'label' => __( 'Timeout (seconds)', 'mailhouse' ),

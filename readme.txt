@@ -125,6 +125,45 @@ Advanced before uninstalling.
 
 == Changelog ==
 
+= 1.7.1 (unreleased) =
+Security fixes. Two need something from the site owner: read the first two.
+
+* Changed: Mailgun, Resend and SendGrid bounce reports must now be signed.
+  Until that provider's signing key is set under Settings -> Log & alerts,
+  their callbacks are refused. Mailhouse's screens warn while the key for the
+  transport in use is missing; once reports are actually turned away, a
+  notice on every admin screen says which key to set (with failure alerts on,
+  the alert address is also emailed, once a day). Before, without a key, anyone who learned the callback URL
+  could mark subscribers as bounced. Brevo and Postmark cannot sign and are
+  unchanged.
+* Changed: changing the SMTP host, port, encryption, TLS upgrade or username
+  needs the SMTP password typed again in the same save, so a hijacked admin
+  session cannot send the saved password to another server.
+* Fixed: confirmation and unsubscribe links acted on a plain GET, so a mail
+  scanner opening every link could confirm or unsubscribe people. The link now
+  opens a page with a button that does it. One-click unsubscribe from the
+  inbox (RFC 8058) still works at once. The "Ask for confirmation before
+  unsubscribing" setting is gone: the button is always there.
+* Fixed: the signup form's timing check was skipped when its time field was
+  missing, and the time was not signed. It is now signed and required; forms
+  on cached pages keep working. Purge the page cache after updating so
+  visitors without JavaScript are not asked to reload.
+* New: an optional CAPTCHA on signup forms -- Cloudflare Turnstile, hCaptcha
+  or reCAPTCHA v2 -- under Settings -> Signups -> Spam protection.
+* Fixed: the email log kept subscriber keys from links on sites with plain
+  permalinks (?mailhouse_action=...&mailhouse_key=...), and from links in
+  saved message bodies and errors in either form. Keys are now redacted
+  everywhere in the log, in every encoding, and entries already logged are
+  cleaned on update. Resend from the log fills the recipient's own links back
+  in.
+* Fixed: a provider's error text was stored as it arrived. Any saved API key
+  or password it repeats is now replaced with [secret] in the log, the
+  failure alert, the test-send answer, the debug log and send records.
+* Fixed: a personal data erasure removed the subscriber but left their address
+  in the email log and the send records, while telling WordPress nothing was
+  retained. Those are now cleared too, including for someone who was never a
+  subscriber.
+
 = 1.7.0 =
 Sites can now connect to Mailhouse Central. Nothing changes on a site that is
 not connected, apart from the importer fix below.

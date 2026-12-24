@@ -192,12 +192,14 @@ $config    = base64_encode( wp_json_encode( array( 'tags' => 'Form harness', 're
 $signature = hash_hmac( 'sha256', $config, wp_salt( 'mailhouse_form' ) );
 $address   = 'form-harness-' . wp_generate_password( 6, false ) . '@example.com';
 $address   = strtolower( $address );
+$mh_t      = time() - 10;
 
 $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'mailhouse_nonce'     => wp_create_nonce( 'mailhouse_subscribe' ),
 		'email'               => $address,
 		'first_name'          => 'Grace',
@@ -227,7 +229,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'bot@example.com',
 		'consent'             => '1',
 		'mailhouse_website'   => 'http://spam.example',
@@ -237,11 +240,13 @@ $result = submit(
 check( 'honeypot answers exactly like success', false !== strpos( $result, 'mailhouse=ok' ), $result );
 check( 'honeypot creates nothing', Mailhouse_Subscribers::count() === $before );
 
+$mh_now = time();
 $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time(),
+		'mailhouse_time'      => $mh_now,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_now ),
 		'email'               => 'fast@example.com',
 		'consent'             => '1',
 	)
@@ -254,7 +259,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => 'forged',
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'forged@example.com',
 		'consent'             => '1',
 	)
@@ -266,7 +272,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'no-consent@example.com',
 	)
 );
@@ -277,7 +284,8 @@ $result = submit(
 	array(
 		'mailhouse_config'    => $config,
 		'mailhouse_signature' => $signature,
-		'mailhouse_time'      => time() - 10,
+		'mailhouse_time'      => $mh_t,
+		'mailhouse_stamp'     => Mailhouse_Forms::stamp( $mh_t ),
 		'email'               => 'not-an-address',
 		'consent'             => '1',
 	)

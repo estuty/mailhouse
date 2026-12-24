@@ -31,6 +31,7 @@ class Mailhouse_Log {
 		add_action( 'wp_mail_succeeded', array( __CLASS__, 'record_success' ) );
 		add_action( 'wp_mail_failed', array( __CLASS__, 'record_failure' ) );
 		add_action( 'mailhouse_daily_maintenance', array( __CLASS__, 'purge' ) );
+		add_action( 'mailhouse_redact_log', array( __CLASS__, 'continue_redacting' ) );
 	}
 
 	/**
@@ -101,7 +102,7 @@ class Mailhouse_Log {
 		// The unsubscribe header carries the subscriber's management key,
 		// which is as good as a password to their preferences. It has no
 		// business sitting in a log anybody with admin access can read.
-		$headers = (string) preg_replace( '#(/mailhouse/(?:unsubscribe|preferences|confirm)/)[a-f0-9]{32}#i', '$1[redacted]', $headers );
+		$headers = self::redact( $headers );
 
 		$attachments = isset( $data['attachments'] ) ? (array) $data['attachments'] : array();
 		$names       = array();
@@ -119,9 +120,9 @@ class Mailhouse_Log {
 			'from_email'    => Mailhouse_Mailer::last_from() ? Mailhouse_Mailer::last_from() : mailhouse_clean_email( mailhouse_option( 'from_email' ) ),
 			'to_email'      => $to,
 			'subject'       => isset( $data['subject'] ) ? (string) $data['subject'] : '',
-			'error'         => $error,
+			'error'         => self::redact( $error ),
 			'headers'       => $headers,
-			'body'          => $save_body && isset( $data['message'] ) ? (string) $data['message'] : '',
+			'body'          => $save_body && isset( $data['message'] ) ? self::redact( (string) $data['message'] ) : '',
 			'attachments'   => implode( ', ', array_filter( $names ) ),
 			'campaign_id'   => isset( self::$context['campaign_id'] ) ? (int) self::$context['campaign_id'] : 0,
 			'subscriber_id' => isset( self::$context['subscriber_id'] ) ? (int) self::$context['subscriber_id'] : 0,
@@ -142,6 +143,205 @@ class Mailhouse_Log {
 		$wpdb->insert( self::table(), $row );
 
 		return (int) $wpdb->insert_id;
+	}
+
+	/**
+	 * The replacement for a redacted key.
+	 */
+	const REDACTED = '[redacted]';
+
+	/**
+	 * Patterns finding a subscriber's key in a link, in either of the forms
+	 * Mailhouse_Optin::url() builds.
+	 *
+	 * The pretty form, /mailhouse/<action>/<key>/, with its slashes as they
+	 * are or percent-encoded once or twice (a link carried inside another
+	 * link's query string). And the plain-permalink form,
+	 * ?mailhouse_action=<action>&mailhouse_key=<key>, which is matched on the
+	 * key parameter alone, so the parameter order and the separator -- &,
+	 * &amp;, &#038;, %26 -- do not matter; its = as it is, percent-encoded or
+	 * quoted-printable (=3D). The lookahead stops a longer hex string being
+	 * cut short and passed off as a key.
+	 *
+	 * Until 1.7.1 only the pretty form, and only in the headers, was
+	 * redacted: a site on plain permalinks logged every key in full.
+	 *
+	 * @return array<string,string> Pattern to replacement.
+	 */
+	protected static function key_patterns() {
+		return array(
+			'#(mailhouse(?:/|%2F|%252F)(?:confirm|unsubscribe|preferences)(?:/|%2F|%252F))[a-f0-9]{32}(?![a-f0-9])#i' => '$1' . self::REDACTED,
+			'#(mailhouse_key(?:=3D|%253D|%3D|=))[a-f0-9]{32}(?![a-f0-9])#i' => '$1' . self::REDACTED,
+		);
+	}
+
+	/**
+	 * Take subscriber keys and credentials out of text bound for the log.
+	 *
+	 * Used on the headers, the saved body and the error of every entry.
+	 *
+	 * @param string $text Text.
+	 * @return string
+	 */
+	public static function redact( $text ) {
+		$text = (string) $text;
+
+		if ( '' === $text ) {
+			return $text;
+		}
+
+		if ( false !== stripos( $text, 'mailhouse' ) ) {
+			$patterns = self::key_patterns();
+			$text     = (string) preg_replace( array_keys( $patterns ), array_values( $patterns ), $text );
+		}
+
+		return Mailhouse_Settings::scrub( $text );
+	}
+
+	/**
+	 * Redact entries written before 1.7.1.
+	 *
+	 * In batches, oldest first, within a time budget; whatever is left is
+	 * picked up by a cron event that calls this again, so a large log does
+	 * not hold up the request that happened to run the upgrade.
+	 *
+	 * @param int $budget Seconds to spend before handing over to cron.
+	 * @return bool Whether the whole log is done.
+	 */
+	public static function redact_existing( $budget = 10 ) {
+		global $wpdb;
+
+		$table = self::table();
+		$after = (int) get_option( 'mailhouse_log_redact_after', 0 );
+		$until = microtime( true ) + max( 1, (int) $budget );
+
+		do {
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+			$rows = (array) $wpdb->get_results( $wpdb->prepare( "SELECT id, headers, body, error FROM {$table} WHERE id > %d AND ( headers LIKE %s OR body LIKE %s OR error LIKE %s ) ORDER BY id ASC LIMIT 200", $after, '%mailhouse%', '%mailhouse%', '%mailhouse%' ) );
+
+			foreach ( $rows as $row ) {
+				$after  = (int) $row->id;
+				$fields = array();
+
+				foreach ( array( 'headers', 'body', 'error' ) as $column ) {
+					$value = (string) $row->$column;
+					$clean = self::redact( $value );
+
+					if ( $clean !== $value ) {
+						$fields[ $column ] = $clean;
+					}
+				}
+
+				if ( $fields ) {
+					// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+					$wpdb->update( $table, $fields, array( 'id' => (int) $row->id ) );
+				}
+			}
+
+			if ( count( $rows ) < 200 ) {
+				delete_option( 'mailhouse_log_redact_after' );
+				wp_clear_scheduled_hook( 'mailhouse_redact_log' );
+
+				return true;
+			}
+		} while ( microtime( true ) < $until );
+
+		update_option( 'mailhouse_log_redact_after', $after, false );
+
+		if ( ! wp_next_scheduled( 'mailhouse_redact_log' ) ) {
+			wp_schedule_single_event( time() + MINUTE_IN_SECONDS, 'mailhouse_redact_log' );
+		}
+
+		return false;
+	}
+
+	/**
+	 * Cron: carry on redacting where the last batch stopped.
+	 *
+	 * @return void
+	 */
+	public static function continue_redacting() {
+		self::redact_existing( 20 );
+	}
+
+	/**
+	 * Put a subscriber's own keys back into a logged message, for a resend.
+	 *
+	 * The log no longer holds the keys, so a saved message with personal
+	 * links in it cannot go out again as it was. It can when it went to one
+	 * address and that address is a subscriber: their links are filled in
+	 * from their row as it is now. Never for anyone else -- that would mail
+	 * one person's keys to another.
+	 *
+	 * @param object $row  Log row.
+	 * @param string $text Body or headers.
+	 * @return string|WP_Error The text with every key restored, or why not.
+	 */
+	protected static function restore_keys( $row, $text ) {
+		if ( false === strpos( $text, self::REDACTED ) ) {
+			return $text;
+		}
+
+		$to         = array_values( array_filter( array_map( 'trim', explode( ',', (string) $row->to_email ) ) ) );
+		$subscriber = null;
+
+		if ( 1 === count( $to ) ) {
+			$address    = mailhouse_clean_email( preg_match( '/<([^>]+)>/', $to[0], $m ) ? $m[1] : $to[0] );
+			$subscriber = $address ? Mailhouse_Subscribers::get_by_email( $address ) : null;
+		}
+
+		if ( ! $subscriber ) {
+			return new WP_Error(
+				'mailhouse_resend_redacted',
+				__( 'This message held a subscriber\'s personal links, which the log does not keep, and it could not be matched to one subscriber to fill them in again. Send them a fresh one instead.', 'mailhouse' )
+			);
+		}
+
+		$missing = false;
+
+		$key_for = static function ( $action ) use ( $subscriber, &$missing ) {
+			$key = 'confirm' === strtolower( $action ) ? (string) $subscriber->confirm_key : (string) $subscriber->manage_key;
+
+			if ( '' === $key ) {
+				$missing = true;
+			}
+
+			return $key;
+		};
+
+		// The pretty form names its action right before the key.
+		$text = (string) preg_replace_callback(
+			'#(mailhouse(?:/|%2F|%252F)(confirm|unsubscribe|preferences)(?:/|%2F|%252F))' . preg_quote( self::REDACTED, '#' ) . '#i',
+			static function ( $m ) use ( $key_for ) {
+				return $m[1] . $key_for( $m[2] );
+			},
+			$text
+		);
+
+		// The query form may give the action before or after the key, so
+		// the whole link is taken and the action read from it.
+		$text = (string) preg_replace_callback(
+			'#[^\s"\'<>]*mailhouse_key(?:=3D|%253D|%3D|=)' . preg_quote( self::REDACTED, '#' ) . '[^\s"\'<>]*#i',
+			static function ( $m ) use ( $key_for, &$missing ) {
+				if ( ! preg_match( '#mailhouse_action(?:=3D|%253D|%3D|=)(confirm|unsubscribe|preferences)#i', $m[0], $action ) ) {
+					$missing = true;
+
+					return $m[0];
+				}
+
+				return str_replace( self::REDACTED, $key_for( $action[1] ), $m[0] );
+			},
+			$text
+		);
+
+		if ( $missing || false !== strpos( $text, self::REDACTED ) ) {
+			return new WP_Error(
+				'mailhouse_resend_redacted',
+				__( 'This message held a link that no longer works -- most likely a confirmation link for somebody who has since confirmed -- so it was not sent again.', 'mailhouse' )
+			);
+		}
+
+		return $text;
 	}
 
 	/**
@@ -189,7 +389,7 @@ class Mailhouse_Log {
 				'mailhouse'
 			),
 			(string) mailhouse_option( 'mailer' ),
-			$message,
+			self::redact( $message ),
 			isset( $data['subject'] ) ? $data['subject'] : '',
 			mailhouse_admin_url( 'log' )
 		);
@@ -369,10 +569,21 @@ class Mailhouse_Log {
 			);
 		}
 
-		$headers = array_filter( explode( "\n", (string) $row->headers ) );
+		$body    = self::restore_keys( $row, (string) $row->body );
+		$headers = self::restore_keys( $row, (string) $row->headers );
+
+		if ( is_wp_error( $body ) ) {
+			return $body;
+		}
+
+		if ( is_wp_error( $headers ) ) {
+			return $headers;
+		}
+
+		$headers = array_filter( explode( "\n", $headers ) );
 		$to      = array_filter( array_map( 'trim', explode( ',', (string) $row->to_email ) ) );
 
-		$sent = wp_mail( $to, (string) $row->subject, (string) $row->body, $headers );
+		$sent = wp_mail( $to, (string) $row->subject, $body, $headers );
 
 		if ( ! $sent ) {
 			return new WP_Error( 'mailhouse_resend_failed', __( 'The retry failed too. The new log entry has the reason.', 'mailhouse' ) );

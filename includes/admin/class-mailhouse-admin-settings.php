@@ -322,15 +322,35 @@ class Mailhouse_Admin_Settings {
 								),
 								'description' => __( 'Somebody who has just confirmed is interested; the site is a better place to leave them than a page with nothing on it. The message uses your brand colour and can be dismissed.', 'mailhouse' ),
 							),
-							'unsubscribe_confirm' => array(
-								'label'       => __( 'Ask for confirmation before unsubscribing', 'mailhouse' ),
-								'type'        => 'checkbox',
-								'description' => __( 'Useful where corporate mail scanners follow every link in a message and unsubscribe people by accident.', 'mailhouse' ),
-							),
 							'rate_limit'          => array(
 								'label'       => __( 'Signups allowed per IP per hour', 'mailhouse' ),
 								'type'        => 'number',
 								'description' => __( 'Zero turns the limit off.', 'mailhouse' ),
+							),
+						),
+					),
+					array(
+						'title'       => __( 'Spam protection', 'mailhouse' ),
+						'description' => __( 'Every form already carries a hidden trap field and a signed timestamp, which stop most bots. A CAPTCHA stops the rest, at the cost of a widget on the form and a request to the service on every signup. Forms keep working from a page cache either way.', 'mailhouse' ),
+						'fields'      => array(
+							'captcha_provider' => array(
+								'label'       => __( 'CAPTCHA', 'mailhouse' ),
+								'type'        => 'select',
+								'options'     => array_merge(
+									array( '' => __( 'None', 'mailhouse' ) ),
+									wp_list_pluck( Mailhouse_Forms::captcha_services(), 'label' )
+								),
+								'description' => __( 'Takes effect once both keys below are saved. Signups are refused while the service cannot be reached, so a bot cannot get round it by waiting for an outage. The widget needs JavaScript, and loads from the service, so mention it in your privacy policy.', 'mailhouse' ),
+							),
+							'captcha_site_key' => array(
+								'label'       => __( 'Site key', 'mailhouse' ),
+								'type'        => 'text',
+								'description' => __( 'The public key the service gives you for this domain.', 'mailhouse' ),
+							),
+							'captcha_secret'   => array(
+								'label'       => __( 'Secret key', 'mailhouse' ),
+								'type'        => 'password',
+								'description' => __( 'Stored encrypted, or define MAILHOUSE_CAPTCHA_SECRET in wp-config.php.', 'mailhouse' ),
 							),
 						),
 					),
@@ -451,17 +471,17 @@ class Mailhouse_Admin_Settings {
 							'webhook_mailgun_key'   => array(
 								'label'       => __( 'Mailgun webhook signing key', 'mailhouse' ),
 								'type'        => 'password',
-								'description' => __( 'From Mailgun, under Sending -> Webhooks. With it set, unsigned callbacks are refused.', 'mailhouse' ),
+								'description' => __( 'Required for Mailgun bounce reports. From Mailgun, under Sending -> Webhooks. Without it, Mailgun callbacks are refused.', 'mailhouse' ),
 							),
 							'webhook_resend_secret' => array(
 								'label'       => __( 'Resend signing secret', 'mailhouse' ),
 								'type'        => 'password',
-								'description' => __( 'The whsec_... value shown when you add the webhook in Resend.', 'mailhouse' ),
+								'description' => __( 'Required for Resend bounce reports. The whsec_... value shown when you add the webhook in Resend. Without it, Resend callbacks are refused.', 'mailhouse' ),
 							),
 							'webhook_sendgrid_key'  => array(
 								'label'       => __( 'SendGrid verification key', 'mailhouse' ),
 								'type'        => 'text',
-								'description' => __( 'The public key SendGrid shows after you turn on signed event webhooks. Not a secret, so it is stored as it is.', 'mailhouse' ),
+								'description' => __( 'Required for SendGrid bounce reports. Turn on "Signed Event Webhook" in SendGrid (Settings -> Mail Settings -> Event Webhook), then paste the public key it shows. Not a secret, so it is stored as it is. Without it, SendGrid callbacks are refused.', 'mailhouse' ),
 							),
 						),
 					),
@@ -567,7 +587,22 @@ class Mailhouse_Admin_Settings {
 	 */
 	protected function notice() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
-		if ( empty( $_GET['updated'] ) ) {
+		$smtp = isset( $_GET['smtp_pass'] ) ? sanitize_key( wp_unslash( $_GET['smtp_pass'] ) ) : '';
+
+		if ( 'required' === $smtp ) {
+			printf(
+				'<div class="notice notice-error"><p>%s</p></div>',
+				esc_html__( 'The SMTP server was not changed. The saved password only goes to the server it was entered for, so type the password again (or a new one) together with the new host, port, encryption or username. Everything else was saved.', 'mailhouse' )
+			);
+		} elseif ( 'constant' === $smtp ) {
+			printf(
+				'<div class="notice notice-error"><p>%s</p></div>',
+				esc_html__( 'The SMTP server was not changed: the password is defined as MAILHOUSE_SMTP_PASS in wp-config.php and would go to the new server too. Change the server in the same edit as that constant -- remove it, save the new server here with its password, then define it again if you want. Everything else was saved.', 'mailhouse' )
+			);
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( empty( $_GET['updated'] ) || '' !== $smtp ) {
 			return;
 		}
 
@@ -1055,7 +1090,7 @@ class Mailhouse_Admin_Settings {
 
 		printf(
 			'<p class="description">%s</p>',
-			esc_html__( 'The key in the URL is what proves a callback is genuine. Where the provider can also sign the body -- Mailgun, Resend, SendGrid -- set the signing key below as well: without one, anyone who learns this URL can mark your subscribers as bounced.', 'mailhouse' )
+			esc_html__( 'The key in the URL is the first check. Mailgun, Resend and SendGrid can also sign what they send, and for those the signing key below is required: their callbacks are refused until it is set, because otherwise anyone who learns this URL could mark your subscribers as bounced.', 'mailhouse' )
 		);
 	}
 
@@ -1108,9 +1143,34 @@ class Mailhouse_Admin_Settings {
 			$values[ $key ] = $this->sanitise( $type, $raw, $key, $field );
 		}
 
+		$args = array(
+			'tab'     => $tab,
+			'updated' => 1,
+		);
+
+		// Moving the SMTP server, or the connection to it, needs the
+		// password typed again. Otherwise whoever holds this session -- not
+		// necessarily the site owner -- could point the transport at a
+		// server of their own, and the next email would hand it the saved
+		// password. Everything else on the screen is still saved; the
+		// server settings stay as they were. A password defined in
+		// wp-config.php cannot be retyped here and wins over anything saved,
+		// so with one of those the server is changed in wp-config.php's
+		// company: remove the constant, change the server, define it again.
+		$moved    = Mailhouse_Settings::smtp_server_changes( $values );
+		$constant = Mailhouse_Settings::is_constant( 'smtp_pass' );
+
+		if ( $moved && Mailhouse_Settings::has_secret( 'smtp_pass' ) && ( $constant || ! array_key_exists( 'smtp_pass', $values ) ) ) {
+			foreach ( $moved as $key ) {
+				unset( $values[ $key ] );
+			}
+
+			$args['smtp_pass'] = $constant ? 'constant' : 'required';
+		}
+
 		Mailhouse_Settings::set( $values );
 
-		wp_safe_redirect( mailhouse_admin_url( 'settings', array( 'tab' => $tab, 'updated' => 1 ) ) );
+		wp_safe_redirect( mailhouse_admin_url( 'settings', $args ) );
 		exit;
 	}
 
