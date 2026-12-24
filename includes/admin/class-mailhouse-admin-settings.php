@@ -23,6 +23,9 @@ class Mailhouse_Admin_Settings {
 		add_action( 'admin_post_mailhouse_save_settings', array( $this, 'save' ) );
 		add_action( 'admin_post_mailhouse_rotate_webhook_key', array( $this, 'rotate_webhook_key' ) );
 		add_action( 'admin_post_mailhouse_apply_theme_colours', array( $this, 'apply_theme_colours' ) );
+		// Until 1.7.1 this line sat after the exit in rotate_webhook_key(),
+		// where it never ran, so "Open a preview" led to an empty page.
+		add_action( 'admin_post_mailhouse_preview_template', array( $this, 'preview' ) );
 	}
 
 	/**
@@ -41,7 +44,6 @@ class Mailhouse_Admin_Settings {
 
 		wp_safe_redirect( mailhouse_admin_url( 'settings', array( 'tab' => 'log', 'updated' => 1 ) ) );
 		exit;
-		add_action( 'admin_post_mailhouse_preview_template', array( $this, 'preview' ) );
 	}
 
 	/**

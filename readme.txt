@@ -163,6 +163,8 @@ Security fixes. Two need something from the site owner: read the first two.
   in the email log and the send records, while telling WordPress nothing was
   retained. Those are now cleared too, including for someone who was never a
   subscriber.
+* Fixed: "Open a preview" on the Email design tab led to an empty page. Its
+  handler was never registered (since 1.1.0).
 
 = 1.7.0 =
 Sites can now connect to Mailhouse Central. Nothing changes on a site that is
