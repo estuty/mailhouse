@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.8.0
+Stable tag: 1.9.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -125,7 +125,8 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= Unreleased =
+= 1.9.0 (2026-12-25) =
+A connection log for Mailhouse Central. No schema change.
 
 * New: a connection log for Mailhouse Central on Settings > Central, shown
   whether or not the site is connected. It records failed checks, connect
