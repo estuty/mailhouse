@@ -16,7 +16,53 @@
 		imagePicker();
 		customDates();
 		charts();
+		copyButtons();
 	} );
+
+	/**
+	 * A button that copies the text of the box it names, such as the
+	 * connection log for a support request. Where the clipboard cannot be
+	 * written, the text is selected instead, for Ctrl+C.
+	 */
+	function copyButtons() {
+		document.querySelectorAll( '[data-mailhouse-copy]' ).forEach( function ( button ) {
+			var box = document.getElementById( button.getAttribute( 'data-mailhouse-copy' ) );
+
+			if ( ! box ) {
+				return;
+			}
+
+			var label = button.textContent;
+
+			var done = function () {
+				button.textContent = button.getAttribute( 'data-mailhouse-copied' ) || label;
+				window.setTimeout( function () {
+					button.textContent = label;
+				}, 2000 );
+			};
+
+			var fallback = function () {
+				box.focus();
+				box.select();
+
+				try {
+					if ( document.execCommand( 'copy' ) ) {
+						done();
+					}
+				} catch ( e ) {
+					// Selected, at least: Ctrl+C does the rest.
+				}
+			};
+
+			button.addEventListener( 'click', function () {
+				if ( navigator.clipboard && window.isSecureContext ) {
+					navigator.clipboard.writeText( box.value ).then( done, fallback );
+				} else {
+					fallback();
+				}
+			} );
+		} );
+	}
 
 	/**
 	 * Show the From and To dates only while "Custom dates" is chosen.

@@ -393,7 +393,22 @@ class Mailhouse_Central {
 					}
 				}
 
-				$took = Mailhouse_Central_Delivery::accepted();
+				$took   = Mailhouse_Central_Delivery::accepted();
+				$before = Mailhouse_Central_Identity::state();
+
+				// Reaching the centre again after failing, or being let back
+				// in, is written down; an ordinary report is not.
+				if ( (int) $before['failures'] > 0 ) {
+					Mailhouse_Central_Log::success(
+						'heartbeat',
+						'recovered',
+						/* translators: %d: number of failed attempts. */
+						sprintf( _n( 'Reports are accepted again, after %d failed attempt.', 'Reports are accepted again, after %d failed attempts.', (int) $before['failures'], 'mailhouse' ), (int) $before['failures'] ),
+						Mailhouse_Central_Client::last()
+					);
+				} elseif ( 'suspended' === $before['status'] ) {
+					Mailhouse_Central_Log::success( 'heartbeat', 'recovered', __( 'The centre accepts this website’s reports again.', 'mailhouse' ), Mailhouse_Central_Client::last() );
+				}
 
 				Mailhouse_Central_Identity::update(
 					array(
@@ -449,6 +464,8 @@ class Mailhouse_Central {
 					)
 				);
 
+				Mailhouse_Central_Log::failure( 'heartbeat', self::suspension( $reason ), Mailhouse_Central_Client::last() );
+
 				return new WP_Error( 'mailhouse_central_suspended', self::suspension( $reason ) );
 
 			case 410:
@@ -458,6 +475,8 @@ class Mailhouse_Central {
 						'last_error' => '',
 					)
 				);
+
+				Mailhouse_Central_Log::failure( 'heartbeat', __( 'The centre says this website has been removed there.', 'mailhouse' ), Mailhouse_Central_Client::last() );
 
 				return new WP_Error( 'mailhouse_central_gone', __( 'The centre says this website has been removed there.', 'mailhouse' ) );
 
@@ -496,6 +515,8 @@ class Mailhouse_Central {
 				'next_attempt_at' => time() + (int) $wait,
 			)
 		);
+
+		Mailhouse_Central_Log::failure( 'heartbeat', $message, Mailhouse_Central_Client::last() );
 
 		return new WP_Error( 'mailhouse_central_failed', $message );
 	}

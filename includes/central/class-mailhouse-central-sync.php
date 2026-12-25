@@ -159,6 +159,18 @@ class Mailhouse_Central_Sync {
 					return self::failed( __( 'The centre’s acknowledgement could not be understood.', 'mailhouse' ) );
 				}
 
+				$failures = (int) Mailhouse_Central_Identity::get( 'push_failures' );
+
+				if ( $failures > 0 ) {
+					Mailhouse_Central_Log::success(
+						'sync',
+						'recovered',
+						/* translators: %d: number of failed attempts. */
+						sprintf( _n( 'Changes are accepted again, after %d failed attempt.', 'Changes are accepted again, after %d failed attempts.', $failures, 'mailhouse' ), $failures ),
+						Mailhouse_Central_Client::last()
+					);
+				}
+
 				Mailhouse_Central_Identity::update(
 					array(
 						'outbox_acked'  => $accepted,
@@ -377,6 +389,8 @@ class Mailhouse_Central_Sync {
 				'push_error'    => substr( (string) $message, 0, 500 ),
 			)
 		);
+
+		Mailhouse_Central_Log::failure( 'sync', $message, Mailhouse_Central_Client::last() );
 
 		return 'stop';
 	}
