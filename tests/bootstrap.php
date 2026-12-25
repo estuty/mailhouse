@@ -58,6 +58,20 @@ if ( ! function_exists( 'mailhouse' ) ) {
 	exit( "Mailhouse is not active on that site. Activate it and run this again.\n" );
 }
 
+// Many tests make the connection fail on purpose, and the connection log
+// writes that down. Whatever the site's own log held is put back after.
+$mailhouse_saved_central_log = get_option( 'mailhouse_central_log', null );
+
+register_shutdown_function(
+	static function () use ( $mailhouse_saved_central_log ) {
+		if ( null === $mailhouse_saved_central_log ) {
+			delete_option( 'mailhouse_central_log' );
+		} else {
+			update_option( 'mailhouse_central_log', $mailhouse_saved_central_log, false );
+		}
+	}
+);
+
 $GLOBALS['mailhouse_pass'] = 0;
 $GLOBALS['mailhouse_fail'] = 0;
 

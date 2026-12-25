@@ -25,6 +25,34 @@ class Mailhouse_Central_Client {
 	const TIMEOUT = 15;
 
 	/**
+	 * What became of the last request this one made: for the connection
+	 * log. Never the request's headers or body, nor the answer's.
+	 *
+	 * @var array|null
+	 */
+	protected static $last = null;
+
+	/**
+	 * What became of the last request: the centre's origin, the path, the
+	 * seconds allowed, how many milliseconds it took, the HTTP status (zero
+	 * when there was no answer) and the transport's error, if any.
+	 *
+	 * @return array{central:string,path:string,timeout:int,ms:int,status:int,error:string}|null
+	 */
+	public static function last() {
+		return self::$last;
+	}
+
+	/**
+	 * Forget the last request, before something that may or may not make one.
+	 *
+	 * @return void
+	 */
+	public static function forget() {
+		self::$last = null;
+	}
+
+	/**
 	 * A signed request to the centre this site is registered with.
 	 *
 	 * If the centre says this site's clock is out, the difference it
@@ -39,7 +67,8 @@ class Mailhouse_Central_Client {
 	 * @return array{status:int,body:mixed}|WP_Error
 	 */
 	public static function signed( $method, $path, $body = null, $timeout = self::TIMEOUT, array $query = array() ) {
-		$state = Mailhouse_Central_Identity::state();
+		$state      = Mailhouse_Central_Identity::state();
+		self::$last = null;
 
 		if ( '' === $state['central_url'] || '' === $state['website_id'] ) {
 			return new WP_Error( 'mailhouse_central_unregistered', __( 'This site is not connected.', 'mailhouse' ) );
@@ -73,6 +102,8 @@ class Mailhouse_Central_Client {
 	 * @return array{status:int,body:mixed}|WP_Error
 	 */
 	public static function send( $central, $method, $path, $body, $state, $timeout = self::TIMEOUT, array $query = array() ) {
+		self::$last = null;
+
 		if ( Mailhouse_Central::disabled() ) {
 			return new WP_Error( 'mailhouse_central_disabled', __( 'The connector is switched off.', 'mailhouse' ) );
 		}
@@ -126,9 +157,19 @@ class Mailhouse_Central_Client {
 		// The safe variant refuses private addresses and unusual ports,
 		// which is right for a real centre. The development switch exists
 		// for a rig whose centre is another container on the same machine.
+		$started  = microtime( true );
 		$response = Mailhouse_Central_Identity::insecure_allowed()
 			? wp_remote_request( $url, $args )
 			: wp_safe_remote_request( $url, $args );
+
+		self::$last = array(
+			'central' => (string) $central,
+			'path'    => (string) $path,
+			'timeout' => (int) $timeout,
+			'ms'      => (int) round( ( microtime( true ) - $started ) * 1000 ),
+			'status'  => is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ),
+			'error'   => is_wp_error( $response ) ? $response->get_error_message() : '',
+		);
 
 		if ( is_wp_error( $response ) ) {
 			return new WP_Error( 'mailhouse_central_unreachable', $response->get_error_message() );

@@ -370,11 +370,46 @@ class Mailhouse_Central_Identity {
 	 * private key is stored only once the centre has accepted the public
 	 * one, so a refused attempt leaves nothing behind.
 	 *
+	 * Every attempt is written down in the connection log, whichever way it
+	 * ends -- except one refused because the connector is switched off or
+	 * the site is connected already. The token never is.
+	 *
 	 * @param string $central_input The centre's address, as typed.
 	 * @param string $token         The enrolment token, as pasted.
 	 * @return true|WP_Error
 	 */
 	public static function register( $central_input, $token ) {
+		// What the log says of this attempt is about this attempt's request.
+		Mailhouse_Central_Client::forget();
+
+		$result = self::enrol( $central_input, $token );
+
+		if ( true === $result ) {
+			Mailhouse_Central_Log::success( 'register', 'connected', __( 'This site is registered with the centre.', 'mailhouse' ), Mailhouse_Central_Client::last() );
+		} elseif ( is_wp_error( $result ) && ! in_array( $result->get_error_code(), array( 'mailhouse_central_disabled', 'mailhouse_central_connected' ), true ) ) {
+			$request = Mailhouse_Central_Client::last();
+
+			// Refused before anything was sent: the address as typed, so
+			// that the entry says which centre it was meant for.
+			if ( null === $request ) {
+				$url     = self::central_url( $central_input );
+				$request = is_wp_error( $url ) ? null : array( 'central' => $url );
+			}
+
+			Mailhouse_Central_Log::failure( 'register', $result->get_error_message(), $request );
+		}
+
+		return $result;
+	}
+
+	/**
+	 * Register, as register() describes, without writing anything down.
+	 *
+	 * @param string $central_input The centre's address, as typed.
+	 * @param string $token         The enrolment token, as pasted.
+	 * @return true|WP_Error
+	 */
+	protected static function enrol( $central_input, $token ) {
 		if ( Mailhouse_Central::disabled() ) {
 			return new WP_Error( 'mailhouse_central_disabled', __( 'The connector is switched off in wp-config.php (MAILHOUSE_CENTRAL_DISABLED).', 'mailhouse' ) );
 		}
@@ -786,12 +821,28 @@ class Mailhouse_Central_Identity {
 	 * @return bool Whether the centre was told and agreed.
 	 */
 	public static function disconnect() {
-		$state = self::state();
-		$told  = false;
+		$state   = self::state();
+		$told    = false;
+		$request = array( 'central' => $state['central_url'] );
+		$note    = __( 'Disconnected here. Nothing was sent to the centre.', 'mailhouse' );
 
 		if ( 'connected' === $state['status'] && ! Mailhouse_Central::disabled() && self::at_registered_address() ) {
-			$answer = Mailhouse_Central_Client::signed( 'POST', '/api/v1/connector/disconnect', null, 10 );
-			$told   = ! is_wp_error( $answer ) && 200 === $answer['status'];
+			$answer  = Mailhouse_Central_Client::signed( 'POST', '/api/v1/connector/disconnect', null, 10 );
+			$told    = ! is_wp_error( $answer ) && 200 === $answer['status'];
+			$request = null !== Mailhouse_Central_Client::last() ? Mailhouse_Central_Client::last() : $request;
+
+			if ( $told ) {
+				$note = __( 'Disconnected, and the centre was told.', 'mailhouse' );
+			} else {
+				$note = sprintf(
+					/* translators: %s: what went wrong. */
+					__( 'Disconnected here, but the centre could not be told, so it still shows this website as connected: %s', 'mailhouse' ),
+					is_wp_error( $answer )
+						? $answer->get_error_message()
+						/* translators: %d: HTTP status. */
+						: sprintf( __( 'it answered with status %d.', 'mailhouse' ), (int) $answer['status'] )
+				);
+			}
 		}
 
 		Mailhouse_Settings::set(
@@ -818,6 +869,9 @@ class Mailhouse_Central_Identity {
 		// newest row stays, so that the table never counts from one again.
 		Mailhouse_Central_Outbox::forget( Mailhouse_Central_Outbox::highest() );
 		Mailhouse_Central_Outbox::reset();
+
+		// Written last, so that it is there whatever the disconnect cleared.
+		Mailhouse_Central_Log::success( 'disconnect', 'disconnected', $note, $request );
 
 		return $told;
 	}

@@ -37,6 +37,7 @@ class Mailhouse_Central_Screen {
 		add_action( 'admin_post_mailhouse_central_disconnect', array( $this, 'disconnect' ) );
 		add_action( 'admin_post_mailhouse_central_heartbeat', array( $this, 'heartbeat' ) );
 		add_action( 'admin_post_mailhouse_central_compare', array( $this, 'compare' ) );
+		add_action( 'admin_post_mailhouse_central_log_clear', array( $this, 'clear_log' ) );
 	}
 
 	/**
@@ -108,16 +109,22 @@ class Mailhouse_Central_Screen {
 		if ( '' !== $central ) {
 			$answer    = Mailhouse_Central_Client::send( $central, 'GET', '/api/health', null, null, 10 );
 			$reachable = ! is_wp_error( $answer ) && 200 === $answer['status'];
+			$detail    = is_wp_error( $answer )
+				? $answer->get_error_message()
+				/* translators: %d: HTTP status. */
+				: sprintf( __( 'The address answered with status %d, which is not a Mailhouse Central installation saying it is well.', 'mailhouse' ), (int) $answer['status'] );
 
 			$checks[] = array(
 				'label'    => __( 'This site can reach the centre', 'mailhouse' ),
 				'ok'       => $reachable,
-				'detail'   => is_wp_error( $answer )
-					? $answer->get_error_message()
-					/* translators: %d: HTTP status. */
-					: sprintf( __( 'The address answered with status %d, which is not a Mailhouse Central installation saying it is well.', 'mailhouse' ), (int) $answer['status'] ),
+				'detail'   => $detail,
 				'blocking' => true,
 			);
+
+			// The notice that shows this lasts a minute; the log keeps it.
+			if ( ! $reachable && ! Mailhouse_Central::disabled() ) {
+				Mailhouse_Central_Log::failure( 'check', $detail, Mailhouse_Central_Client::last() );
+			}
 
 			if ( $reachable && ! empty( $answer['date'] ) && false !== strtotime( $answer['date'] ) ) {
 				$drift = abs( strtotime( $answer['date'] ) - time() );
@@ -189,6 +196,10 @@ class Mailhouse_Central_Screen {
 		$url = Mailhouse_Central_Identity::central_url( $central );
 
 		if ( is_wp_error( $url ) ) {
+			if ( ! $check_only ) {
+				Mailhouse_Central_Log::failure( 'register', $url->get_error_message() );
+			}
+
 			$this->finish( 'error', $url->get_error_message() );
 		}
 
@@ -201,6 +212,20 @@ class Mailhouse_Central_Screen {
 		);
 
 		if ( $blocked ) {
+			// A centre that could not be reached is in the log already, as
+			// the check; anything else that stood in the way goes in as the
+			// attempt to connect.
+			$others = array_diff( wp_list_pluck( $blocked, 'label' ), array( __( 'This site can reach the centre', 'mailhouse' ) ) );
+
+			if ( ! $check_only && $others ) {
+				Mailhouse_Central_Log::failure(
+					'register',
+					/* translators: %s: the checks that failed. */
+					sprintf( __( 'Not attempted. These checks failed: %s.', 'mailhouse' ), implode( '; ', $others ) ),
+					array( 'central' => $url )
+				);
+			}
+
 			$this->finish( 'error', __( 'This site cannot be connected yet. See the checks below.', 'mailhouse' ), $checks );
 		}
 
@@ -416,10 +441,115 @@ class Mailhouse_Central_Screen {
 
 		if ( '' === $status ) {
 			$this->render_connect();
+		} else {
+			$this->render_connection( $state );
+		}
+
+		$this->render_log();
+	}
+
+	/**
+	 * Forget the connection log.
+	 *
+	 * @return void
+	 */
+	public function clear_log() {
+		$this->guard( 'mailhouse_central_log_clear' );
+
+		Mailhouse_Central_Log::clear();
+
+		$this->finish( 'success', __( 'The connection log is empty.', 'mailhouse' ) );
+	}
+
+	/**
+	 * The connection log, newest first, with a way to copy it and to clear it.
+	 *
+	 * @return void
+	 */
+	protected function render_log() {
+		$entries = Mailhouse_Central_Log::entries();
+		$format  = get_option( 'date_format' ) . ' ' . get_option( 'time_format' );
+
+		echo '<h3 id="mailhouse-central-log">' . esc_html__( 'Connection log', 'mailhouse' ) . '</h3>';
+		echo '<p class="description" style="max-width:60em">' . esc_html(
+			sprintf(
+				/* translators: %d: number of entries kept. */
+				__( 'Failed checks, connection attempts, reports and syncs, and when this site connected, disconnected or began reaching the centre again. Ordinary reports that are accepted are not listed. A failure that repeats is counted on one line. The newest %d are kept. Tokens, keys, signatures and subscriber details are never recorded.', 'mailhouse' ),
+				Mailhouse_Central_Log::MAX
+			)
+		) . '</p>';
+
+		if ( ! $entries ) {
+			echo '<p>' . esc_html__( 'Nothing recorded yet.', 'mailhouse' ) . '</p>';
 			return;
 		}
 
-		$this->render_connection( $state );
+		echo '<table class="widefat striped mailhouse-central-log" style="max-width:80em"><thead><tr>';
+		echo '<th scope="col" style="width:11em">' . esc_html__( 'When', 'mailhouse' ) . '</th>';
+		echo '<th scope="col" style="width:14em">' . esc_html__( 'What', 'mailhouse' ) . '</th>';
+		echo '<th scope="col" style="width:22%">' . esc_html__( 'Central address', 'mailhouse' ) . '</th>';
+		echo '<th scope="col" style="width:40%">' . esc_html__( 'Result', 'mailhouse' ) . '</th>';
+		echo '<th scope="col" style="width:6em">' . esc_html__( 'Took', 'mailhouse' ) . '</th>';
+		echo '</tr></thead><tbody>';
+
+		foreach ( $entries as $entry ) {
+			$count  = isset( $entry['count'] ) ? (int) $entry['count'] : 1;
+			$failed = 'failed' === $entry['outcome'];
+			$when   = esc_html( wp_date( $format, (int) $entry['time'] ) );
+
+			if ( $count > 1 ) {
+				$when .= '<br /><span class="description">' . esc_html(
+					sprintf(
+						/* translators: 1: number of times, 2: a date and time. */
+						__( '%1$s times since %2$s', 'mailhouse' ),
+						number_format_i18n( $count ),
+						wp_date( $format, (int) $entry['first'] )
+					)
+				) . '</span>';
+			}
+
+			$result = '<strong>' . esc_html( Mailhouse_Central_Log::outcome_label( $entry ) ) . '</strong>';
+			$text   = Mailhouse_Central_Log::result_label( $entry );
+
+			if ( '' !== $text ) {
+				$result .= '<br />' . esc_html( $text );
+			}
+
+			if ( '' !== (string) $entry['ip'] && (string) wp_parse_url( $entry['central'], PHP_URL_HOST ) !== $entry['ip'] ) {
+				/* translators: %s: IP addresses. */
+				$result .= '<br /><span class="description">' . esc_html( sprintf( __( 'The name resolved to %s.', 'mailhouse' ), $entry['ip'] ) ) . '</span>';
+			}
+
+			$hint = $failed ? Mailhouse_Central_Log::hint( $entry ) : '';
+
+			if ( '' !== $hint ) {
+				$result .= '<br /><span class="description">' . esc_html( $hint ) . '</span>';
+			}
+
+			printf(
+				'<tr class="mailhouse-central-log__%1$s"><td>%2$s</td><td>%3$s</td><td>%4$s</td><td>%5$s</td><td>%6$s</td></tr>',
+				esc_attr( $failed ? 'failed' : 'ok' ),
+				$when, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+				esc_html( Mailhouse_Central_Log::action_label( $entry ) ),
+				'' === (string) $entry['central'] ? '&mdash;' : '<code style="word-break:break-all">' . esc_html( $entry['central'] . $entry['path'] ) . '</code>',
+				$result, // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above.
+				! empty( $entry['ms'] ) ? esc_html( number_format_i18n( (int) $entry['ms'] ) . ' ms' ) : '&mdash;'
+			);
+		}
+
+		echo '</tbody></table>';
+		?>
+		<p class="description" style="margin-top:1em"><label for="mailhouse-central-log-text"><?php esc_html_e( 'The same, as text to send with a support request:', 'mailhouse' ); ?></label></p>
+		<textarea id="mailhouse-central-log-text" class="large-text code" rows="6" readonly onclick="this.select()"><?php echo esc_textarea( Mailhouse_Central_Log::text() ); ?></textarea>
+		<p>
+			<button type="button" class="button" data-mailhouse-copy="mailhouse-central-log-text" data-mailhouse-copied="<?php esc_attr_e( 'Copied', 'mailhouse' ); ?>"><?php esc_html_e( 'Copy for support', 'mailhouse' ); ?></button>
+		</p>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<input type="hidden" name="action" value="mailhouse_central_log_clear" />
+			<?php wp_nonce_field( 'mailhouse_central_log_clear' ); ?>
+			<?php submit_button( __( 'Clear the connection log', 'mailhouse' ), 'secondary', 'submit', false ); ?>
+		</form>
+		<?php
 	}
 
 	/**

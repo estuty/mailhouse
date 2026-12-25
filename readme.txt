@@ -125,6 +125,19 @@ Advanced before uninstalling.
 
 == Changelog ==
 
+= Unreleased =
+
+* New: a connection log for Mailhouse Central on Settings > Central, shown
+  whether or not the site is connected. It records failed checks, connect
+  attempts, scheduled reports and syncs, and successful connects, disconnects
+  and recoveries, with the time, the Central address, the error or HTTP status
+  and how long it took. For a timeout or refused connection it adds the address
+  the name resolved to and what to check. Repeats are counted on one entry and
+  the newest 50 are kept. Buttons to copy it for support and to clear it.
+  Tokens, keys, signatures and subscriber details are never stored. Kept in the
+  `mailhouse_central_log` option (not autoloaded), separate from the Email log,
+  and removed on uninstall with the plugin's other data.
+
 = 1.8.0 (2026-12-24) =
 A new dashboard, a report for every email, and a shorter menu. Schema 1.8.0:
 updating adds columns and indexes to the subscriber and queue tables.

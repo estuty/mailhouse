@@ -522,4 +522,33 @@ has not appeared.
 | No update is showing for a version you know exists | Settings → Tools → Status, the Updates row. It says whether the last check failed, or whether the release has no signature yet. |
 | "Mailhouse 1.x was not installed: …" | The update was refused because its signature did not hold, and the reason follows. Nothing was changed. Settings → Tools → Status keeps the reason until a newer version installs. Do not install that zip by hand; tell whoever publishes the plugin. |
 
+| The site will not connect to Mailhouse Central, or stops reporting in | Settings → Central → Connection log. See below. |
+
 **Settings → Tools → Status** has a summary worth copying into any support request.
+
+### The Central connection log
+
+**Settings → Central**, at the bottom, whether or not the site is connected.
+
+A failure to reach Mailhouse Central used to show once, in a notice that was
+gone a minute later. The connection log keeps it: failed checks ("This site can
+reach the centre"), failed attempts to connect, failed scheduled reports and
+syncs, and when the site connected, disconnected or began reaching the centre
+again. Reports the centre accepts are not listed, so a healthy site's log stays
+quiet.
+
+Each line has the time, what was being tried, the Central address, the error or
+HTTP status, and how long it took. For a connection that timed out or was
+refused it also shows the address the centre's name resolved to and what to
+check, usually a firewall: a timeout means something dropped the connection
+without answering (check the centre server's firewall allows port 443 from this
+site's server, and that this site's host allows outgoing connections); refused
+means something answered that nothing is listening. "A valid URL was not
+provided" is WordPress refusing to send the request: the log says whether the
+name did not resolve (DNS) or resolved to a private address.
+
+The same failure over and over is one line with a count, and only the newest 50
+lines are kept. **Copy for support** copies the whole log as text; **Clear the
+connection log** empties it. Enrolment tokens, keys, signatures and subscriber
+details are never recorded. The log is separate from the Email log and is
+removed with the plugin's other data on uninstall.
