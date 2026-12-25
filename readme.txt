@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.9.0
+Stable tag: 1.10.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -125,7 +125,7 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= Unreleased =
+= 1.10.0 (2026-12-25) =
 Convert the plugin's tables to InnoDB from Settings > Central. No schema change.
 
 * New: when the check "The plugin's database tables use InnoDB" fails, a
