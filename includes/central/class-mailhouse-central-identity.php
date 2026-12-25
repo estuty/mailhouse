@@ -340,26 +340,19 @@ class Mailhouse_Central_Identity {
 	}
 
 	/**
-	 * The storage engine of the plugin's tables: 'InnoDB' when they all
-	 * are, otherwise the first that is not.
+	 * The storage engine of the plugin's tables, every one of them: 'InnoDB'
+	 * when they all are, otherwise the first that is not.
 	 *
 	 * @return string
 	 */
 	public static function db_engine() {
-		global $wpdb;
-
-		$engine = 'InnoDB';
-
-		foreach ( array( 'subscribers', 'tags', 'subscriber_tags', 'queue', 'log', 'outbox' ) as $name ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$row = $wpdb->get_row( $wpdb->prepare( 'SHOW TABLE STATUS LIKE %s', $wpdb->esc_like( Mailhouse_Install::table( $name ) ) ) );
-
-			if ( $row && isset( $row->Engine ) && 'innodb' !== strtolower( (string) $row->Engine ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
-				return (string) $row->Engine; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
+		foreach ( Mailhouse_Tables::status() as $table ) {
+			if ( 'innodb' !== strtolower( $table['engine'] ) ) {
+				return '' === $table['engine'] ? 'unknown' : $table['engine'];
 			}
 		}
 
-		return $engine;
+		return 'InnoDB';
 	}
 
 	/**

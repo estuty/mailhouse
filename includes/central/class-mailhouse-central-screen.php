@@ -38,7 +38,21 @@ class Mailhouse_Central_Screen {
 		add_action( 'admin_post_mailhouse_central_heartbeat', array( $this, 'heartbeat' ) );
 		add_action( 'admin_post_mailhouse_central_compare', array( $this, 'compare' ) );
 		add_action( 'admin_post_mailhouse_central_log_clear', array( $this, 'clear_log' ) );
+		add_action( 'admin_post_mailhouse_central_convert', array( $this, 'convert' ) );
 	}
+
+	/**
+	 * Seconds one request goes on starting tables for, before it hands the
+	 * rest to the next. Well inside the 30 or 60 seconds a web server or
+	 * proxy usually allows a request.
+	 */
+	const CONVERT_BUDGET = 20;
+
+	/**
+	 * Transient, per user, gathering the results of one press of Convert
+	 * tables across the requests it takes.
+	 */
+	const CONVERT_RUN = 'mailhouse_convert_run_';
 
 	/**
 	 * Add the tab.
@@ -84,9 +98,9 @@ class Mailhouse_Central_Screen {
 		$checks[] = array(
 			'label'    => __( 'The plugin’s database tables use InnoDB', 'mailhouse' ),
 			'ok'       => 'InnoDB' === $engine,
-			/* translators: %s: storage engine name. */
-			'detail'   => sprintf( __( 'At least one table uses %s. Take a backup of this site, then convert the tables with ALTER TABLE … ENGINE=InnoDB. The connector will not do that for you.', 'mailhouse' ), $engine ),
+			'detail'   => 'InnoDB' === $engine ? '' : self::engine_detail(),
 			'blocking' => true,
+			'fix'      => 'InnoDB' === $engine ? '' : 'convert',
 		);
 
 		$conflicts = Mailhouse_Admin::conflicts();
@@ -140,6 +154,247 @@ class Mailhouse_Central_Screen {
 		}
 
 		return $checks;
+	}
+
+	/**
+	 * What the engine check says when it fails: which tables, and whether
+	 * they can be converted here.
+	 *
+	 * @return string
+	 */
+	public static function engine_detail() {
+		$names = array();
+
+		foreach ( Mailhouse_Tables::status() as $table ) {
+			if ( 'innodb' === strtolower( $table['engine'] ) ) {
+				continue;
+			}
+
+			/* translators: 1: table name, 2: storage engine name. */
+			$names[] = sprintf( __( '%1$s (%2$s)', 'mailhouse' ), $table['table'], '' === $table['engine'] ? __( 'unknown', 'mailhouse' ) : $table['engine'] );
+		}
+
+		/* translators: %s: table names with their storage engines. */
+		$detail = sprintf( _n( 'This table uses another storage engine: %s.', 'These tables use another storage engine: %s.', max( 1, count( $names ) ), 'mailhouse' ), implode( ', ', $names ) );
+
+		if ( false === Mailhouse_Tables::innodb_available() ) {
+			return $detail . ' ' . __( 'This database server does not offer InnoDB, so they cannot be converted here. Ask the host to turn InnoDB on.', 'mailhouse' );
+		}
+
+		return $detail;
+	}
+
+	/**
+	 * The Convert tables button, with what it does. Nothing when there is
+	 * nothing to convert, or the server cannot.
+	 *
+	 * @return string HTML.
+	 */
+	protected function convert_form() {
+		$left = Mailhouse_Tables::to_convert();
+
+		if ( ! $left || false === Mailhouse_Tables::innodb_available() ) {
+			return '';
+		}
+
+		$bytes   = array_sum( wp_list_pluck( $left, 'bytes' ) );
+		$sending = Mailhouse_Tables::sending();
+		$words   = sprintf(
+			/* translators: %d: number of tables. */
+			_n( 'Convert tables switches this Mailhouse table to InnoDB, keeping all its rows; no other table in the database is touched. Take a backup of the site first.', 'Convert tables switches these %d Mailhouse tables to InnoDB, keeping all their rows; no other table in the database is touched. Take a backup of the site first.', count( $left ), 'mailhouse' ),
+			count( $left )
+		);
+
+		if ( $bytes > Mailhouse_Tables::LARGE ) {
+			/* translators: %s: a size, e.g. "120 MB". */
+			$words .= ' ' . sprintf( __( 'They hold %s, so it may take several minutes; newsletters wait until it is done.', 'mailhouse' ), size_format( $bytes ) );
+		}
+
+		$attributes = array( 'onclick' => 'return confirm(' . wp_json_encode( __( 'Have you taken a backup of this site? Convert the tables now?', 'mailhouse' ) ) . ');' );
+
+		if ( '' !== $sending ) {
+			/* translators: %s: what is being sent. */
+			$words                 .= ' ' . sprintf( __( 'Not now: a newsletter is being sent (%s) Convert once it has finished, or pause it.', 'mailhouse' ), $sending );
+			$attributes['disabled'] = 'disabled';
+		}
+
+		ob_start();
+		?>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="mailhouse-central-convert" style="margin:.5em 0 0">
+			<input type="hidden" name="action" value="mailhouse_central_convert" />
+			<?php wp_nonce_field( 'mailhouse_central_convert' ); ?>
+			<?php submit_button( __( 'Convert tables', 'mailhouse' ), 'secondary', 'mailhouse_central_convert', false, $attributes ); ?>
+			<span class="description" style="display:block;margin-top:.3em;max-width:50em"><?php echo esc_html( $words ); ?></span>
+		</form>
+		<?php
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * Convert the plugin's tables to InnoDB.
+	 *
+	 * Works through the tables for CONVERT_BUDGET seconds, then hands what
+	 * is left to a fresh request by sending the browser straight back here,
+	 * so that a site with a large log does not run into a time limit
+	 * part-way. What each request did is gathered until the last one says
+	 * how it all went, and writes that in the connection log.
+	 *
+	 * @return void
+	 */
+	public function convert() {
+		$this->guard( 'mailhouse_central_convert' );
+
+		$key = self::CONVERT_RUN . get_current_user_id();
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- checked in guard().
+		$run = isset( $_GET['continue'] ) ? get_transient( $key ) : false;
+		$run = is_array( $run ) ? $run : array(
+			'done'   => array(),
+			'failed' => array(),
+		);
+
+		// A table that has started is finished by the database whatever
+		// happens to this request; this request should stay to see it.
+		if ( function_exists( 'set_time_limit' ) ) {
+			@set_time_limit( 0 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
+		}
+		ignore_user_abort( true );
+
+		/**
+		 * Filter how many seconds one request goes on starting tables for
+		 * before handing the rest to the next. Lower it on a host that ends
+		 * requests sooner than usual.
+		 *
+		 * @param int $seconds Seconds; 20 by default.
+		 */
+		$budget        = max( 0, (int) apply_filters( 'mailhouse_convert_budget', self::CONVERT_BUDGET ) );
+		$outcome       = Mailhouse_Tables::convert( $budget );
+		$run['done']   = array_merge( $run['done'], $outcome['done'] );
+		$run['failed'] = array_merge( $run['failed'], $outcome['failed'] );
+
+		if ( '' === $outcome['refused'] && $outcome['left'] ) {
+			set_transient( $key, $run, HOUR_IN_SECONDS );
+
+			wp_safe_redirect(
+				add_query_arg(
+					array(
+						'action'   => 'mailhouse_central_convert',
+						'continue' => 1,
+						'_wpnonce' => wp_create_nonce( 'mailhouse_central_convert' ),
+					),
+					admin_url( 'admin-post.php' )
+				)
+			);
+			exit;
+		}
+
+		delete_transient( $key );
+
+		if ( '' !== $outcome['refused'] && ! $run['done'] && ! $run['failed'] ) {
+			/* translators: %s: why. */
+			Mailhouse_Central_Log::failure( 'convert', sprintf( __( 'Not started. %s', 'mailhouse' ), $outcome['refused'] ) );
+
+			$this->finish( 'error', $outcome['refused'] );
+		}
+
+		if ( ! $run['done'] && ! $run['failed'] ) {
+			$this->finish( 'success', __( 'Every Mailhouse table uses InnoDB already. Nothing was changed.', 'mailhouse' ) );
+		}
+
+		list( $message, $logged ) = self::convert_report( $run, $outcome['refused'] );
+
+		if ( $run['failed'] || '' !== $outcome['refused'] ) {
+			Mailhouse_Central_Log::failure( 'convert', $logged );
+
+			$this->finish( 'error', $message );
+		}
+
+		Mailhouse_Central_Log::success( 'convert', 'converted', $logged );
+
+		$this->finish( 'success', $message );
+	}
+
+	/**
+	 * What a conversion did, for the person who asked and for the log.
+	 *
+	 * @param array  $run     done and failed: results of Mailhouse_Tables::convert_one().
+	 * @param string $refused Why it stopped before the end, if it did.
+	 * @return string[] The message, and the shorter line for the log.
+	 */
+	public static function convert_report( array $run, $refused = '' ) {
+		$parts  = array();
+		$logged = array();
+		$rows   = 0;
+		$names  = array();
+		$short  = array();
+		$moved  = array();
+
+		foreach ( $run['failed'] as $result ) {
+			$error = rtrim( (string) $result['error'], '.' ) . '.';
+
+			$parts[] = 'innodb' === strtolower( (string) $result['engine'] )
+				/* translators: 1: table name, 2: what went wrong. */
+				? sprintf( __( '%1$s was converted, but did not check out: %2$s', 'mailhouse' ), $result['table'], $error )
+				/* translators: 1: table name, 2: what the database said. */
+				: sprintf( __( '%1$s could not be converted: %2$s It is unchanged and works as before.', 'mailhouse' ), $result['table'], $error );
+
+			$logged[] = $result['table'] . ': ' . $error;
+		}
+
+		foreach ( $run['done'] as $result ) {
+			$rows   += (int) $result['after'];
+			$names[] = $result['table'];
+			$short[] = $result['name'];
+
+			if ( $result['before'] !== $result['after'] ) {
+				/* translators: 1: table name, 2: rows before, 3: rows after. */
+				$moved[] = sprintf( __( '%1$s went from %2$s rows to %3$s while it was converted, because the site was in use and the database user may not lock tables.', 'mailhouse' ), $result['table'], number_format_i18n( (int) $result['before'] ), number_format_i18n( (int) $result['after'] ) );
+			}
+		}
+
+		if ( $names ) {
+			$parts[] = $moved
+				? sprintf(
+					/* translators: 1: table names, 2: number of rows. */
+					_n( 'Converted: %1$s now uses InnoDB (%2$s rows).', 'Converted: %1$s now use InnoDB (%2$s rows in all).', count( $names ), 'mailhouse' ),
+					implode( ', ', $names ),
+					number_format_i18n( $rows )
+				)
+				: sprintf(
+					/* translators: 1: table names, 2: number of rows. */
+					_n(
+						'Converted and checked: %1$s now uses InnoDB and has as many rows as before (%2$s).',
+						'Converted and checked: %1$s now use InnoDB and have as many rows as before (%2$s in all).',
+						count( $names ),
+						'mailhouse'
+					),
+					implode( ', ', $names ),
+					number_format_i18n( $rows )
+				);
+			$logged[] = sprintf(
+				/* translators: 1: number of tables, 2: short table names, 3: number of rows. */
+				__( 'Converted %1$d to InnoDB (%2$s); engine and rows checked, %3$s rows.', 'mailhouse' ),
+				count( $names ),
+				implode( ', ', $short ),
+				number_format_i18n( $rows )
+			);
+		}
+
+		$parts = array_merge( $parts, $moved );
+
+		if ( '' !== $refused ) {
+			/* translators: %s: why. */
+			$parts[]  = sprintf( __( 'It stopped before the end: %s', 'mailhouse' ), $refused );
+			$logged[] = $refused;
+		}
+
+		if ( $run['failed'] || '' !== $refused ) {
+			$parts[] = __( 'Deal with what the database said (the host can help), then press Convert tables again: it only touches the tables that are still not InnoDB.', 'mailhouse' );
+		} else {
+			$parts[] = __( 'The InnoDB check now passes.', 'mailhouse' );
+		}
+
+		return array( implode( ' ', $parts ), implode( ' ', $logged ) );
 	}
 
 	/**
@@ -392,10 +647,11 @@ class Mailhouse_Central_Screen {
 			$state = $check['ok'] ? __( 'Yes', 'mailhouse' ) : ( $check['blocking'] ? __( 'No', 'mailhouse' ) : __( 'Check', 'mailhouse' ) );
 
 			printf(
-				'<tr><td style="width:5em"><strong>%s</strong></td><td>%s%s</td></tr>',
+				'<tr><td style="width:5em"><strong>%s</strong></td><td>%s%s%s</td></tr>',
 				esc_html( $state ),
 				esc_html( $check['label'] ),
-				$check['ok'] || '' === $check['detail'] ? '' : '<br /><span class="description">' . esc_html( $check['detail'] ) . '</span>'
+				$check['ok'] || '' === $check['detail'] ? '' : '<br /><span class="description">' . esc_html( $check['detail'] ) . '</span>',
+				! $check['ok'] && isset( $check['fix'] ) && 'convert' === $check['fix'] ? $this->convert_form() : '' // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where it is built.
 			);
 		}
 
@@ -474,7 +730,7 @@ class Mailhouse_Central_Screen {
 		echo '<p class="description" style="max-width:60em">' . esc_html(
 			sprintf(
 				/* translators: %d: number of entries kept. */
-				__( 'Failed checks, connection attempts, reports and syncs, and when this site connected, disconnected or began reaching the centre again. Ordinary reports that are accepted are not listed. A failure that repeats is counted on one line. The newest %d are kept. Tokens, keys, signatures and subscriber details are never recorded.', 'mailhouse' ),
+				__( 'Failed checks, connection attempts, reports and syncs, conversions of the tables to InnoDB, and when this site connected, disconnected or began reaching the centre again. Ordinary reports that are accepted are not listed. A failure that repeats is counted on one line. The newest %d are kept. Tokens, keys, signatures and subscriber details are never recorded.', 'mailhouse' ),
 				Mailhouse_Central_Log::MAX
 			)
 		) . '</p>';
@@ -621,6 +877,16 @@ class Mailhouse_Central_Screen {
 			'connected' === $status ? 'success' : 'warning',
 			esc_html( $words[ $status ] )
 		);
+
+		// Connected before inbox and remote_campaigns were checked, say.
+		if ( 'InnoDB' !== Mailhouse_Central_Identity::db_engine() ) {
+			printf(
+				'<div class="notice notice-warning inline"><p>%s %s</p>%s</div>',
+				esc_html__( 'Not every Mailhouse table uses InnoDB, which the connector relies on.', 'mailhouse' ),
+				esc_html( self::engine_detail() ),
+				$this->convert_form() // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped where it is built.
+			);
+		}
 
 		if ( '' !== $state['last_error'] ) {
 			printf(

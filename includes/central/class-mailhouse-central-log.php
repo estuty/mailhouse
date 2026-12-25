@@ -49,12 +49,12 @@ class Mailhouse_Central_Log {
 	/**
 	 * What was being tried, as recorded.
 	 */
-	const ACTIONS = array( 'check', 'register', 'heartbeat', 'sync', 'disconnect' );
+	const ACTIONS = array( 'check', 'register', 'heartbeat', 'sync', 'disconnect', 'convert' );
 
 	/**
 	 * How it ended, as recorded.
 	 */
-	const OUTCOMES = array( 'failed', 'connected', 'disconnected', 'recovered' );
+	const OUTCOMES = array( 'failed', 'connected', 'disconnected', 'recovered', 'converted' );
 
 	/**
 	 * The entries, newest first.
@@ -96,7 +96,7 @@ class Mailhouse_Central_Log {
 	 * Write down something that went right and matters.
 	 *
 	 * @param string     $action  One of ACTIONS.
-	 * @param string     $outcome connected, disconnected or recovered.
+	 * @param string     $outcome connected, disconnected, recovered or converted.
 	 * @param string     $message What happened, in words.
 	 * @param array|null $request What was sent, if anything; as failure().
 	 * @return void
@@ -425,6 +425,8 @@ class Mailhouse_Central_Log {
 				return $scheduled ? __( 'Scheduled sync of changes', 'mailhouse' ) : __( 'Sync of changes', 'mailhouse' );
 			case 'disconnect':
 				return __( 'Disconnect', 'mailhouse' );
+			case 'convert':
+				return __( 'Convert tables to InnoDB', 'mailhouse' );
 		}
 
 		return '';
@@ -444,6 +446,8 @@ class Mailhouse_Central_Log {
 				return __( 'Disconnected', 'mailhouse' );
 			case 'recovered':
 				return __( 'Working again', 'mailhouse' );
+			case 'converted':
+				return __( 'Converted', 'mailhouse' );
 		}
 
 		return __( 'Failed', 'mailhouse' );

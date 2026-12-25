@@ -54,6 +54,7 @@ delete_option( 'mailhouse_central' );
 delete_option( 'mailhouse_central_heard' );
 delete_option( 'mailhouse_central_tests' );
 delete_option( 'mailhouse_central_log' );
+delete_option( 'mailhouse_tables_converting' );
 delete_site_option( 'mailhouse_update_refused' );
 
 // phpcs:ignore WordPress.DB.DirectDatabaseQuery

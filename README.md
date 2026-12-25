@@ -103,6 +103,12 @@ you.
 
 - A site that is not connected does nothing new: no scheduled work, no
   requests, no extra database query.
+- Connecting needs all of the plugin's tables to use InnoDB. Where some are
+  MyISAM, **Convert tables** beside that check converts them, and only them,
+  after checking that nothing is being sent; it holds the queue while it
+  works, checks each table's engine and row count afterwards, and writes the
+  result in the connection log. New tables are created as InnoDB wherever the
+  server has it.
 - A connected site makes its own key pair. The private half is encrypted in
   the database and never leaves the site, or can be supplied as
   `MAILHOUSE_CENTRAL_PRIVATE_KEY` in `wp-config.php`.
@@ -340,6 +346,7 @@ mocks.
 | `tests/test-central-commands.php` — 138 assertions, one of them over 4,000 random steps | pass |
 | `tests/test-central-campaigns.php` — 345 assertions | pass |
 | `tests/test-central-keys.php` — 33 assertions | pass |
+| `tests/test-tables.php` — converting MyISAM tables with data to InnoDB | pass |
 | Two processes claiming from one queue, 50 rounds of 500 rows | no row claimed twice, none missed |
 | A real update installed from a published release | same folder, stays active |
 | The release zip built by CI, rebuilt from its tag | byte-identical on Windows and Ubuntu |
