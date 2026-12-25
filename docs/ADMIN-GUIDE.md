@@ -523,8 +523,40 @@ has not appeared.
 | "Mailhouse 1.x was not installed: …" | The update was refused because its signature did not hold, and the reason follows. Nothing was changed. Settings → Tools → Status keeps the reason until a newer version installs. Do not install that zip by hand; tell whoever publishes the plugin. |
 
 | The site will not connect to Mailhouse Central, or stops reporting in | Settings → Central → Connection log. See below. |
+| "The plugin's database tables use InnoDB" says No | Settings → Central → **Convert tables**, beside the check. See below. |
 
 **Settings → Tools → Status** has a summary worth copying into any support request.
+
+### Converting the tables to InnoDB
+
+Mailhouse Central only accepts a site whose Mailhouse tables use InnoDB, the
+standard MySQL storage engine. Some hosts still create new tables as MyISAM, and
+on those the check "The plugin's database tables use InnoDB" says **No** and
+lists the tables that are not.
+
+1. Take a backup of the site, database included.
+2. On **Settings → Central**, press **Convert tables** beside the check, and
+   confirm.
+
+It changes only Mailhouse's own tables that are not InnoDB yet, under this
+site's table prefix, and keeps every row. No other table in the database is
+touched. It does not start while a newsletter is being sent (pause it, or wait
+until it is done), and newsletters wait while it runs. Afterwards it checks each
+table's engine and row count, says how it went, and writes the result in the
+connection log. While a table is being converted it can be read but not
+written to, so a sign-up at that moment waits a little. A table of a few
+hundred megabytes can take some minutes. A large table goes on converting even
+if the browser stops waiting; reload the page after a few minutes to see the
+result.
+
+If one table cannot be converted, the message names it and gives the
+database's reason. That table is left exactly as it was and keeps working; the
+others are converted anyway. Deal with the reason, with the host's help if
+needed, and press **Convert tables** again: it only touches what is still not
+InnoDB. If the server has no InnoDB at all, there is no button; ask the host to
+turn it on.
+
+New installs create their tables as InnoDB wherever the server has it.
 
 ### The Central connection log
 
@@ -533,8 +565,8 @@ has not appeared.
 A failure to reach Mailhouse Central used to show once, in a notice that was
 gone a minute later. The connection log keeps it: failed checks ("This site can
 reach the centre"), failed attempts to connect, failed scheduled reports and
-syncs, and when the site connected, disconnected or began reaching the centre
-again. Reports the centre accepts are not listed, so a healthy site's log stays
+syncs, conversions of the tables to InnoDB, and when the site connected,
+disconnected or began reaching the centre again. Reports the centre accepts are not listed, so a healthy site's log stays
 quiet.
 
 Each line has the time, what was being tried, the Central address, the error or

@@ -187,7 +187,9 @@ class Mailhouse_Central {
 			return;
 		}
 
-		self::$elsewhere = ! self::take();
+		// While the tables are converted the connection is left alone, as
+		// though another request had it: the next run is a minute away.
+		self::$elsewhere = Mailhouse_Tables::converting() || ! self::take();
 	}
 
 	/**

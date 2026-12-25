@@ -192,7 +192,7 @@ class Mailhouse_Queue {
 	 * @return void
 	 */
 	public static function kick() {
-		if ( get_transient( 'mailhouse_queue_lock' ) ) {
+		if ( get_transient( 'mailhouse_queue_lock' ) || Mailhouse_Tables::converting() ) {
 			return;
 		}
 
@@ -250,6 +250,15 @@ class Mailhouse_Queue {
 		// "emails per minute" in the settings promises. It is not what stops
 		// two runs sending the same message: claim() is.
 		set_transient( 'mailhouse_queue_lock', 1, 2 * MINUTE_IN_SECONDS );
+
+		// Not while the tables are being converted. Asked after the lock is
+		// taken, as a conversion asks about the lock after saying it has
+		// begun: of the two, whichever comes second sees the other.
+		if ( Mailhouse_Tables::converting() ) {
+			delete_transient( 'mailhouse_queue_lock' );
+
+			return 0;
+		}
 
 		self::reap_stale();
 

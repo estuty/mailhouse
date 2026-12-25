@@ -98,8 +98,55 @@ is no build step and no generated map.
 | `{prefix}mailhouse_subscriber_tags` | Pivot, primary key on both columns. |
 | `{prefix}mailhouse_queue` | One row per recipient per campaign. Unique on `(campaign_id, subscriber_id)` — that key is what makes a double-click on Send harmless. Rows stay after sending and carry the open and click counts, and the id the transport gave the message. `claim_token` and `claimed_at` mark a row a batch has taken; `remote_job_id` and `reported` are reserved. |
 | `{prefix}mailhouse_log` | One row per `wp_mail()` call. |
+| `{prefix}mailhouse_outbox`, `{prefix}mailhouse_inbox`, `{prefix}mailhouse_remote_campaigns` | The Mailhouse Central connection: changes waiting to be sent, commands received, and campaigns sent for the centre. Empty on a site that is not connected. |
+
+`Mailhouse_Install::TABLES` lists all eight by short name, and
+`Mailhouse_Install::table()` gives the full name under the site's `$wpdb->prefix`.
 
 Every timestamp is UTC. `mailhouse_date()` converts on the way out.
+
+### Storage engine
+
+The tables are created with `ENGINE=InnoDB` wherever `SHOW ENGINES` says the
+server has it, whatever the server's default; where it does not, no engine is
+named and the default is used. Mailhouse Central needs InnoDB (transactions and
+row locks), and its connection check looks at all eight tables
+(`Mailhouse_Central_Identity::db_engine()`). `dbDelta` never changes the engine
+of a table that exists, so a site whose tables were created as MyISAM by an
+earlier version, on a host that defaulted to it, keeps them until they are
+converted.
+
+`Mailhouse_Tables::convert()` does that, and **Settings → Central → Convert
+tables** calls it (`admin_post_mailhouse_central_convert`, guarded by
+`mailhouse_can_manage()` and a nonce). It:
+
+- touches only the plugin's tables that are not InnoDB, by their exact names,
+  smallest first, one `ALTER TABLE … ENGINE=InnoDB` each;
+- refuses to start when the server has no InnoDB, when another conversion holds
+  the `GET_LOCK` named for this site, when the database still has an
+  `ALTER TABLE` on one of the tables running for a request that has gone, or
+  when mail is being sent: the queue's lock transient is set, or rows are
+  `sending` or `pending` and due. Rows scheduled for later do not count;
+- sets the `mailhouse_tables_converting` option while it works.
+  `Mailhouse_Queue::process()` and `kick()`, and the Central scheduled run, do
+  nothing while it is less than 15 minutes old. The queue checks it after
+  taking its own lock, and the conversion checks the lock after setting it, so
+  whichever comes second sees the other;
+- counts each table's rows under `LOCK TABLES … WRITE` before and after the
+  `ALTER` (the lock survives the `ALTER` on MySQL and MariaDB), then reads the
+  engine back from `information_schema`. A table is a success only if it is
+  InnoDB and the counts match. Where the user may not lock tables, the counts
+  are still made, and a difference is reported but not treated as a failure;
+- carries on past a table that fails. `ALTER TABLE` is all or nothing, so that
+  table is left as it was. Pressing again converts only what is left;
+- starts new tables for 20 seconds (`mailhouse_convert_budget`), then sends the
+  browser back to `admin-post.php?action=mailhouse_central_convert&continue=1`
+  with a fresh nonce to do the rest, holding the queue in between. A table that
+  has started is always finished: the request asks for no time limit and
+  ignores the browser going away, and the database finishes an `ALTER` anyway.
+
+The last request writes one entry in the connection log (action `convert`,
+outcome `converted` or `failed`). A refusal is logged too.
 
 Schema changes apply themselves on the next request of any kind.
 `Mailhouse_Install::maybe_install()` runs on `init` at priority 0, ahead of the
@@ -156,6 +203,8 @@ both run it.
 | `mailhouse_webhook_events` | Normalised events parsed from a callback | `array $events, string $provider, array $payload` |
 | `mailhouse_webhook_tolerance` | Clock skew allowed on a signed callback | `int $seconds` |
 | `mailhouse_update_repo` | Repository updates are read from | `string $repo` |
+| `mailhouse_innodb_available` | Whether the database is taken to offer InnoDB (from `SHOW ENGINES`; `null` if it would not say) | `bool\|null $available` |
+| `mailhouse_convert_budget` | Seconds one request of **Convert tables** starts tables for before handing the rest to the next (default 20) | `int $seconds` |
 
 ## Watching the list change
 
@@ -786,6 +835,7 @@ php tests/test-foundations.php  # change hooks, revisions, the queue claim, send
 php tests/test-security.php  # email links need a POST, signed form time, CAPTCHA, SMTP
                              # password guard, log redaction, credential scrubbing, erasure
 php tests/test-central*.php  # the Mailhouse Central connection, one script per area
+php tests/test-tables.php    # converting the tables to InnoDB; changes them and puts them back
 ```
 
 `tests/helpers/webhook-signing.php` signs test callbacks the way Mailgun,

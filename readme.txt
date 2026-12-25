@@ -125,6 +125,22 @@ Advanced before uninstalling.
 
 == Changelog ==
 
+= Unreleased =
+Convert the plugin's tables to InnoDB from Settings > Central. No schema change.
+
+* New: when the check "The plugin's database tables use InnoDB" fails, a
+  Convert tables button beside it switches Mailhouse's own tables that are not
+  InnoDB yet, and no other table. It does not start while a newsletter is being
+  sent or on a server without InnoDB, and the queue waits while it runs. Each
+  table's engine and row count are checked afterwards. A table that fails is
+  named and left as it was, the others are converted, and pressing again
+  finishes the job. Large sites are done over several requests. The result is
+  written in the connection log.
+* Changed: the InnoDB check now covers all eight tables; before, it skipped
+  the inbox and remote_campaigns tables. It names each table that fails.
+* Changed: new tables are created as InnoDB wherever the server offers it,
+  even when the server's default is MyISAM.
+
 = 1.9.0 (2026-12-25) =
 A connection log for Mailhouse Central. No schema change.
 

@@ -23,9 +23,14 @@ class Mailhouse_Install {
 	const DB_OPTION = 'mailhouse_db_version';
 
 	/**
+	 * Every table the plugin has, by short name, in the order created.
+	 */
+	const TABLES = array( 'subscribers', 'tags', 'subscriber_tags', 'queue', 'log', 'outbox', 'inbox', 'remote_campaigns' );
+
+	/**
 	 * The name of one of the plugin's tables.
 	 *
-	 * @param string $name Short name: subscribers, tags, subscriber_tags, queue, log.
+	 * @param string $name Short name: one of TABLES.
 	 * @return string
 	 */
 	public static function table( $name ) {
@@ -94,7 +99,12 @@ class Mailhouse_Install {
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
-		$collate = $wpdb->get_charset_collate();
+		// InnoDB wherever the server has it, whatever its default: a table
+		// created as MyISAM on a host that defaults to it is one Mailhouse
+		// Central will not accept. Only a new table is affected. dbDelta
+		// leaves the engine of a table that exists alone; Settings > Central
+		// converts those (Mailhouse_Tables).
+		$collate = ltrim( Mailhouse_Tables::create_options() . ' ' . $wpdb->get_charset_collate() );
 
 		// 191, not 255: the longest VARCHAR that still fits a unique index
 		// under utf8mb4 on MySQL 5.6.
