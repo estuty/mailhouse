@@ -560,6 +560,39 @@ foreach ( array_merge( Mailhouse_Admin::HIDDEN_PAGES, array( 'mailhouse', 'mailh
 	check( "WordPress lets an administrator open $mhd_page", user_can_access_admin_page() );
 }
 
+// What admin.php and admin-header.php do next: run the page's load hook, ask
+// for its title, and pass it to strip_tags(). A page WordPress finds no title
+// for leaves it null, and on PHP 8.1 and later that is a deprecation printed
+// at the top of the page, before the headers that follow it can be sent.
+foreach ( array_merge( Mailhouse_Admin::HIDDEN_PAGES, array( 'mailhouse', 'mailhouse-subscribers', 'mailhouse-log', 'mailhouse-settings' ) ) as $mhd_page ) {
+	$GLOBALS['plugin_page'] = $mhd_page;
+	$GLOBALS['title']       = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+	$GLOBALS['typenow']     = ''; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+	$mhd_hook               = get_plugin_page_hook( $mhd_page, 'admin.php' );
+	$mhd_hook               = $mhd_hook ? $mhd_hook : get_plugin_page_hook( $mhd_page, $mhd_page );
+	$mhd_raised             = array();
+
+	set_error_handler(
+		function ( $no, $string ) use ( &$mhd_raised ) {
+			$mhd_raised[] = $string;
+
+			return true;
+		}
+	);
+
+	if ( $mhd_hook ) {
+		do_action( "load-{$mhd_hook}" ); // phpcs:ignore WordPress.NamingConventions.ValidHookName
+	}
+
+	$mhd_title = get_admin_page_title();
+	strip_tags( $GLOBALS['title'] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- what admin-header.php does.
+	restore_error_handler();
+
+	check( "$mhd_page has a title, so the admin header raises nothing", is_string( $mhd_title ) && '' !== $mhd_title && ! $mhd_raised, wp_json_encode( array( 'title' => $mhd_title, 'raised' => $mhd_raised ) ) );
+}
+
+$GLOBALS['title'] = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+
 $GLOBALS['plugin_page'] = 'mailhouse-report';
 $submenu[''] = array( array( 'Email report', 'manage_options', 'mailhouse-report' ), array( 'Other hidden', 'manage_options', 'other-hidden-page' ) ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 check( 'the Mailhouse menu stays open on a page with no item', 'mailhouse' === $mhd_admin_module->parent_menu( '' ) );

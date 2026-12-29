@@ -126,6 +126,16 @@ Advanced before uninstalling.
 
 == Changelog ==
 
+= Unreleased =
+No schema change.
+
+* Fixed: with WP_DEBUG on, an email's report printed a PHP deprecation
+  (strip_tags() in wp-admin/admin-header.php) and two "headers already sent"
+  warnings at the top of the page. The report has no menu item, so WordPress
+  found no title for it. The old Tags and Tools addresses from before 1.8.0
+  had the same problem when they were shown rather than redirected. Each now
+  has its title. Present since 1.8.0.
+
 = 1.12.0 (2026-12-29) =
 Resend a sent email. Schema change: 1.12.0 (adds `send_round` to the queue and
 widens its unique key; the upgrade runs by itself).

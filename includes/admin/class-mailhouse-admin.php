@@ -74,7 +74,6 @@ class Mailhouse_Admin {
 		add_action( 'admin_init', array( $this, 'redirect_moved' ), 20 );
 		add_filter( 'parent_file', array( $this, 'parent_menu' ) );
 		add_filter( 'submenu_file', array( $this, 'highlight_menu' ) );
-		add_filter( 'admin_title', array( $this, 'hidden_page_title' ), 10, 2 );
 		add_action( 'admin_enqueue_scripts', array( $this, 'assets' ) );
 		add_action( 'admin_notices', array( $this, 'notices' ) );
 		add_filter( 'plugin_action_links_' . MAILHOUSE_BASENAME, array( $this, 'action_links' ) );
@@ -114,9 +113,12 @@ class Mailhouse_Admin {
 		// An empty parent is how WordPress registers a page with no menu
 		// item. Removing an item from the menu after adding it instead
 		// leaves its page answering "not allowed".
-		add_submenu_page( '', __( 'Email report', 'mailhouse' ), __( 'Email report', 'mailhouse' ), $cap, Mailhouse_Report_Screen::PAGE, array( $this, 'report' ) );
-		add_submenu_page( '', __( 'Tags', 'mailhouse' ), __( 'Tags', 'mailhouse' ), $cap, 'mailhouse-tags', array( $this, 'tags' ) );
-		add_submenu_page( '', __( 'Tools', 'mailhouse' ), __( 'Tools', 'mailhouse' ), $cap, 'mailhouse-tools', array( $this->tools, 'render' ) );
+		//
+		// WordPress finds no title for such a page in the menu, so each is
+		// given its own: see title_hidden_page().
+		$this->title_hidden_page( add_submenu_page( '', __( 'Email report', 'mailhouse' ), __( 'Email report', 'mailhouse' ), $cap, Mailhouse_Report_Screen::PAGE, array( $this, 'report' ) ), __( 'Email report', 'mailhouse' ) );
+		$this->title_hidden_page( add_submenu_page( '', __( 'Tags', 'mailhouse' ), __( 'Tags', 'mailhouse' ), $cap, 'mailhouse-tags', array( $this, 'tags' ) ), __( 'Tags', 'mailhouse' ) );
+		$this->title_hidden_page( add_submenu_page( '', __( 'Tools', 'mailhouse' ), __( 'Tools', 'mailhouse' ), $cap, 'mailhouse-tools', array( $this->tools, 'render' ) ), __( 'Tools', 'mailhouse' ) );
 	}
 
 	/**
@@ -280,21 +282,35 @@ class Mailhouse_Admin {
 	}
 
 	/**
-	 * The title in the browser tab for the pages with no menu item, which
-	 * WordPress would otherwise leave blank.
+	 * Give a page with no menu item its title, before WordPress asks for it.
 	 *
-	 * @param string $admin_title The full title.
-	 * @param string $title       The page's own title.
-	 * @return string
+	 * WordPress takes a page's title from the menu. A page registered under
+	 * the empty parent is in no menu it looks through, so the title comes
+	 * back null; admin-header.php passes that to strip_tags(), which on PHP
+	 * 8.1 and later prints a deprecation at the top of the page, and the
+	 * headers sent after it then fail too. The page's load hook runs just
+	 * before, and a title set there is the one WordPress uses, in the
+	 * heading of the browser tab as well.
+	 *
+	 * @param string $hook  The page's hook suffix, from add_submenu_page().
+	 * @param string $label Its title.
+	 * @return void
 	 */
-	public function hidden_page_title( $admin_title, $title ) {
-		global $plugin_page;
-
-		if ( Mailhouse_Report_Screen::PAGE === $plugin_page && '' === (string) $title ) {
-			return __( 'Email report', 'mailhouse' ) . ' ' . $admin_title;
+	protected function title_hidden_page( $hook, $label ) {
+		if ( ! $hook ) {
+			return;
 		}
 
-		return $admin_title;
+		add_action(
+			'load-' . $hook,
+			static function () use ( $label ) {
+				global $title;
+
+				if ( empty( $title ) ) {
+					$title = $label; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- what WordPress would have set from the menu.
+				}
+			}
+		);
 	}
 
 	/**
