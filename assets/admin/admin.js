@@ -17,6 +17,7 @@
 		customDates();
 		charts();
 		copyButtons();
+		sendingSpeed();
 	} );
 
 	/**
@@ -653,5 +654,99 @@
 				panel.style.display = panel.getAttribute( 'data-type' ) === select.value ? '' : 'none';
 			} );
 		} );
+	}
+
+	/**
+	 * Settings > Newsletter > Sending: say what the speed comes to as it is
+	 * typed, the way the page says it when it loads. The sums are
+	 * Mailhouse_Pace::reach()'s, and the sentences come with the field.
+	 */
+	function sendingSpeed() {
+		var box = document.querySelector( '[data-mailhouse-rate]' );
+
+		if ( ! box ) {
+			return;
+		}
+
+		var cell  = box.parentNode;
+		var count = cell.querySelector( '.mailhouse-rate-count' );
+		var unit  = cell.querySelector( '.mailhouse-rate-unit' );
+		var data;
+
+		try {
+			data = JSON.parse( box.getAttribute( 'data-mailhouse-rate' ) );
+		} catch ( e ) {
+			return;
+		}
+
+		if ( ! count || ! unit || ! data ) {
+			return;
+		}
+
+		var format = function ( template, values ) {
+			var next = 0;
+
+			return template.replace( /%(?:(\d+)\$)?s/g, function ( match, position ) {
+				return position ? values[ position - 1 ] : values[ next++ ];
+			} );
+		};
+
+		var round = function ( number ) {
+			var digits = number >= 10 || Math.floor( number ) === number ? 0 : 1;
+
+			return number.toLocaleString( undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits } );
+		};
+
+		var paragraph = function ( text, warning ) {
+			var p = document.createElement( 'p' );
+
+			if ( warning ) {
+				var strong = document.createElement( 'strong' );
+
+				p.className        = 'mailhouse-rate-warning';
+				strong.textContent = text;
+				p.appendChild( strong );
+			} else {
+				p.className   = 'description';
+				p.textContent = text;
+			}
+
+			return p;
+		};
+
+		var update = function () {
+			var n      = Math.min( data.max, Math.max( 1, parseInt( count.value, 10 ) || 1 ) );
+			var window = data.windows[ unit.value ] || 60;
+			var budget = Number( data.budget );
+			var avg    = Number( data.average );
+
+			var perMinute = n * 60 / window;
+			var cap       = Infinity;
+			var limit     = '';
+
+			if ( 'second' === unit.value ) {
+				cap   = n * budget * 60 / data.interval;
+				limit = 'budget';
+			}
+
+			if ( avg > 0 && ( budget / avg ) * 60 / data.interval < cap ) {
+				cap   = ( budget / avg ) * 60 / data.interval;
+				limit = 'transport';
+			}
+
+			box.textContent = '';
+			box.appendChild( paragraph( format( data.comes, [ round( perMinute ), round( perMinute * 60 ), round( perMinute * 1440 ) ] ) ) );
+
+			if ( cap < perMinute * 0.999 ) {
+				box.appendChild( paragraph( format( 'transport' === limit ? data.slow_no : data.budget_no, [ round( budget ), round( cap ), round( cap * 1440 ) ] ), true ) );
+			} else if ( avg > 0 ) {
+				box.appendChild( paragraph( data.ok ) );
+			}
+
+			box.appendChild( paragraph( avg > 0 ? format( data.timed, [ avg.toLocaleString( undefined, { minimumFractionDigits: avg < 0.1 ? 3 : 2, maximumFractionDigits: avg < 0.1 ? 3 : 2 } ) ] ) : data.untimed ) );
+		};
+
+		count.addEventListener( 'input', update );
+		unit.addEventListener( 'change', update );
 	}
 }() );

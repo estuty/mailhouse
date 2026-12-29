@@ -66,6 +66,9 @@ mailhouse/
   honeypot, a speed trap and a per-IP rate limit.
 - **Broadcasts** written in the post editor, sent from a queue in batches so a
   big list cannot time out mid-send.
+- **A sending speed you choose**, per second, per minute or per hour: never
+  exceeded in any window, spread out evenly, and the settings page says what it
+  comes to a day and when the site cannot reach it.
 - **Automations**: confirmation, welcome, and new post notification.
 - **One-click unsubscribe** (RFC 8058) and a preferences page.
 - **Optional** open and click tracking — off by default.
@@ -344,9 +347,10 @@ mocks.
 | `tests/test-central-sync.php` — 157 assertions | pass |
 | `tests/test-central-reconcile.php` — 65 assertions | pass |
 | `tests/test-central-commands.php` — 138 assertions, one of them over 4,000 random steps | pass |
-| `tests/test-central-campaigns.php` — 345 assertions | pass |
+| `tests/test-central-campaigns.php` — 350 assertions | pass |
 | `tests/test-central-keys.php` — 33 assertions | pass |
 | `tests/test-tables.php` — converting MyISAM tables with data to InnoDB | pass |
+| `tests/test-pace.php` — 50 assertions, the real queue on a test clock: per hour over two and a half hours, per minute with runs early and in between, per second spread out | pass |
 | Two processes claiming from one queue, 50 rounds of 500 rows | no row claimed twice, none missed |
 | A real update installed from a published release | same folder, stays active |
 | The release zip built by CI, rebuilt from its tag | byte-identical on Windows and Ubuntu |

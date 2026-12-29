@@ -237,60 +237,163 @@ class Mailhouse_Queue {
 	}
 
 	/**
-	 * Send the next batch.
+	 * Whether the row being sent was handed to the transport.
+	 *
+	 * @var bool
+	 */
+	protected static $handed = false;
+
+	/**
+	 * How many rows one claim takes at most.
+	 */
+	const CLAIM_CHUNK = 50;
+
+	/**
+	 * The name of the database lock one run holds while it sends.
+	 *
+	 * @return string
+	 */
+	protected static function lock_name() {
+		global $wpdb;
+
+		return 'mailhouse_queue_' . md5( DB_NAME . '|' . $wpdb->prefix );
+	}
+
+	/**
+	 * Send what is due, at the sending speed.
+	 *
+	 * One run sends for up to Mailhouse_Pace::time_budget() seconds. Before
+	 * each email it asks the pace whether it may go: if not yet, and the
+	 * wait fits in what is left of the run, it waits; otherwise the run ends
+	 * and the next one carries on. Rows are claimed a few at a time, as they
+	 * are about to be sent, and whatever was claimed and not reached goes
+	 * back for the next run.
 	 *
 	 * @return int Number of messages sent.
 	 */
 	public static function process() {
+		global $wpdb;
+
 		if ( get_transient( 'mailhouse_queue_lock' ) ) {
 			return 0;
 		}
 
-		// The transient keeps the pace to one batch a minute, which is what
-		// "emails per minute" in the settings promises. It is not what stops
-		// two runs sending the same message: claim() is.
+		// The transient tells kick(), and a conversion of the tables, that a
+		// run is under way. It is not what stops two runs sending the same
+		// message: claim() is. Nor is it what stops two runs sending at
+		// twice the speed: the database lock below is.
 		set_transient( 'mailhouse_queue_lock', 1, 2 * MINUTE_IN_SECONDS );
+
+		// A check followed by a write leaves a gap two runs can arrive in
+		// together. GET_LOCK does not: one of them gets it, and the other
+		// leaves the sending to it. A database that does not offer it
+		// (null) is left with the transient, as before.
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$got = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 0 )', self::lock_name() ) );
+
+		if ( null !== $got && '1' !== (string) $got ) {
+			return 0;
+		}
 
 		// Not while the tables are being converted. Asked after the lock is
 		// taken, as a conversion asks about the lock after saying it has
 		// begun: of the two, whichever comes second sees the other.
 		if ( Mailhouse_Tables::converting() ) {
-			delete_transient( 'mailhouse_queue_lock' );
+			self::unlock();
 
 			return 0;
 		}
 
 		self::reap_stale();
 
-		$batch = max( 1, (int) mailhouse_option( 'batch_size', 20 ) );
-		$rows  = self::claim( $batch );
-		$sent  = 0;
-		$start = time();
+		$pace     = Mailhouse_Pace::start();
+		$budget   = Mailhouse_Pace::time_budget();
+		$start    = Mailhouse_Pace::now();
+		$sent     = 0;
+		$rows     = array();
+		$tokens   = array();
+		$campaign = array();
 
-		foreach ( $rows as $row ) {
-			// Leave time for the response to finish rather than being killed
-			// mid-send by max_execution_time.
-			if ( ( time() - $start ) > 20 ) {
+		while ( true ) {
+			$now = Mailhouse_Pace::now();
+
+			// Leave time for the response to finish rather than being
+			// killed mid-send by max_execution_time.
+			if ( ( $now - $start ) >= $budget ) {
 				break;
 			}
+
+			$wait = $pace->wait( $now );
+
+			if ( $wait > 0 ) {
+				// Not worth waiting for past the end of the run: the next
+				// run starts with what this one sent, and carries on.
+				if ( ( $now + $wait - $start ) >= $budget ) {
+					break;
+				}
+
+				Mailhouse_Pace::sleep( $wait );
+				continue;
+			}
+
+			if ( ! $rows ) {
+				$rows = self::claim( min( self::CLAIM_CHUNK, $pace->left( $now ), $pace->ready( $now, min( 1.0, $budget - ( $now - $start ) ) ) ) );
+
+				if ( ! $rows ) {
+					break;
+				}
+
+				$tokens[] = $rows[0]->claim_token;
+			}
+
+			$row = array_shift( $rows );
+
+			$campaign[ (int) $row->campaign_id ] = true;
+
+			self::$handed = false;
+			$began        = Mailhouse_Pace::now();
 
 			if ( self::send_row( $row ) ) {
 				$sent++;
 			}
+
+			// Counted when it reached the transport, whatever the transport
+			// said: a provider's limit counts what it was offered. A row
+			// that was skipped -- unsubscribed, held, past its deadline --
+			// took nobody's turn.
+			if ( self::$handed ) {
+				$pace->note( $began, Mailhouse_Pace::now() - $began );
+			}
 		}
+
+		$pace->finish();
 
 		// Whatever the time budget did not reach goes back for the next run.
-		if ( $rows ) {
-			self::release( $rows[0]->claim_token );
+		foreach ( $tokens as $token ) {
+			self::release( $token );
 		}
 
-		foreach ( array_unique( wp_list_pluck( $rows, 'campaign_id' ) ) as $campaign_id ) {
+		foreach ( array_keys( $campaign ) as $campaign_id ) {
 			self::maybe_finish( (int) $campaign_id );
 		}
 
-		delete_transient( 'mailhouse_queue_lock' );
+		self::unlock();
 
 		return $sent;
+	}
+
+	/**
+	 * Let go of the run's locks.
+	 *
+	 * @return void
+	 */
+	protected static function unlock() {
+		global $wpdb;
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK( %s )', self::lock_name() ) );
+
+		delete_transient( 'mailhouse_queue_lock' );
 	}
 
 	/**
@@ -508,6 +611,9 @@ class Mailhouse_Queue {
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->update( self::table(), array( 'attempt_started_at' => mailhouse_now() ), array( 'id' => (int) $row->id ) );
 		}
+
+		// From here it counts against the sending speed.
+		self::$handed = true;
 
 		$sent = Mailhouse_Mailer::send(
 			$subscriber->email,

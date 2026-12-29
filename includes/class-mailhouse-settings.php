@@ -153,7 +153,11 @@ class Mailhouse_Settings {
 			'campaign_from_name'  => '',
 			'campaign_from_email' => '',
 			'campaign_reply_to'   => '',
+			// The sending speed: batch_size emails per batch_unit. A site saved
+			// before there was a unit has none stored and gets 'minute', which is
+			// what its number always meant.
 			'batch_size'          => 20,
+			'batch_unit'          => 'minute',
 			'campaign_mailer'     => '',
 			'template_logo'       => '',
 			'template_logo_width' => 180,

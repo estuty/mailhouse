@@ -610,3 +610,19 @@
 		width: 100%;
 	}
 }
+
+/* Settings > Newsletter > Sending: what the speed comes to. */
+.mailhouse-rate-reach {
+	margin-top: 4px;
+}
+
+.mailhouse-rate-reach p {
+	margin: 4px 0;
+}
+
+.mailhouse-rate-warning {
+	border-left: 4px solid #dba617;
+	padding: 2px 8px;
+	color: #614700;
+	background: #fcf9e8;
+}

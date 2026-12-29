@@ -427,10 +427,41 @@ draft. Editing their wording is just editing the post.
 3. **Send test** to yourself first. Always.
 4. **Send now**, or set a date and time first.
 
-It goes out in batches — 20 a minute by default, adjustable under **Settings →
-Newsletter → Sending**. Keep it under whatever your host or provider allows.
-While it runs you can pause, resume or cancel; anyone who unsubscribes
-part-way through will not receive it.
+It goes out gradually, at the **sending speed** under **Settings → Newsletter →
+Sending** — 20 a minute by default. While it runs you can pause, resume or
+cancel; anyone who unsubscribes part-way through will not receive it.
+
+#### Choosing a sending speed
+
+Type a number and choose **emails per second**, **per minute** or **per hour**.
+Pick whatever your host or provider allows: a mailbox that allows 100 an hour
+is set to 100 per hour, an API plan that allows 10 a second to 10 per second.
+
+- The number is **never exceeded** in any one second, minute or hour, wherever
+  you start counting.
+- **Per second**, the emails are spread out: 5 a second is one every 200 ms,
+  never five at once.
+- **Per hour**, they come a few each minute rather than all at the top of the
+  hour: 100 an hour is one or two a minute.
+- **Per minute** works as it always has: up to the number each minute.
+
+Every email handed to your transport counts, newsletters from Mailhouse
+Central, confirmations and welcome emails included. Someone who unsubscribed
+and is skipped does not.
+
+Under the field, the page says what the speed comes to a minute, an hour and a
+day. It also tells you when this site **cannot reach** it. The queue runs once a
+minute and sends for about 20 seconds each time, so:
+
+- per second, a site sends for 20 seconds of each minute — 5 a second comes to
+  about 100 a minute, not 300;
+- at any speed, once a newsletter has gone out the page knows how long each
+  email takes to hand to your transport, and says so if that is too slow for the
+  number you chose (half a second each is at most 40 a minute).
+
+If you need more than it can reach, a faster transport (an email API rather than
+SMTP) is what helps. A site that was set up before there was a choice of unit
+keeps its number, per minute, exactly as before.
 
 Afterwards the email's row shows how many were sent, and opens and clicks if
 tracking is on.

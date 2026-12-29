@@ -213,6 +213,7 @@ class Mailhouse_Tools {
 			__( 'Bounce callbacks', 'mailhouse' )    => $this->webhook_status(),
 			__( 'WP-Cron', 'mailhouse' )             => ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) ? __( 'disabled in wp-config.php', 'mailhouse' ) : __( 'enabled', 'mailhouse' ),
 			__( 'Next queue run', 'mailhouse' )      => $next ? mailhouse_date( gmdate( 'Y-m-d H:i:s', $next ) ) : __( 'not scheduled', 'mailhouse' ),
+			__( 'Sending speed', 'mailhouse' )       => $this->speed_status(),
 			__( 'Waiting in the queue', 'mailhouse' ) => number_format_i18n( Mailhouse_Queue::pending_count() ),
 			__( 'Subscribers', 'mailhouse' )         => number_format_i18n( Mailhouse_Subscribers::count( array( 'status' => 'subscribed' ) ) ),
 			__( 'Log entries', 'mailhouse' )         => number_format_i18n( Mailhouse_Log::count() ),
@@ -249,6 +250,37 @@ class Mailhouse_Tools {
 			<textarea class="large-text code" rows="6" readonly onclick="this.select()"><?php echo esc_textarea( $report ); ?></textarea>
 		</div>
 		<?php
+	}
+
+	/**
+	 * One line about the sending speed, for the status report.
+	 *
+	 * @return string
+	 */
+	protected function speed_status() {
+		$reach = Mailhouse_Pace::reach();
+		$units = array(
+			/* translators: %s: number of emails. */
+			'second' => __( '%s per second', 'mailhouse' ),
+			/* translators: %s: number of emails. */
+			'minute' => __( '%s per minute', 'mailhouse' ),
+			/* translators: %s: number of emails. */
+			'hour'   => __( '%s per hour', 'mailhouse' ),
+		);
+
+		$line = sprintf( $units[ $reach['unit'] ], number_format_i18n( $reach['count'] ) );
+
+		if ( ! $reach['reachable'] ) {
+			/* translators: %s: emails a minute. */
+			$line .= ' ' . sprintf( __( '(reaches about %s a minute)', 'mailhouse' ), number_format_i18n( round( $reach['reach_per_minute'] ) ) );
+		}
+
+		if ( $reach['average'] > 0 ) {
+			/* translators: %s: seconds. */
+			$line .= ', ' . sprintf( __( '%s s per email', 'mailhouse' ), number_format_i18n( $reach['average'], 3 ) );
+		}
+
+		return $line;
 	}
 
 	/**

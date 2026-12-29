@@ -181,6 +181,7 @@ check( 'queueing twice adds nothing', 0 === $again, "second run queued: $again" 
 
 $before = count( $sent_mail );
 delete_transient( 'mailhouse_queue_lock' );
+Mailhouse_Pace::reset();
 $processed = Mailhouse_Queue::process();
 check( 'queue processed at least the campaign and welcome', $processed >= 1, "processed: $processed" );
 check( 'mail actually went out', count( $sent_mail ) > $before );
