@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.12.0
+Stable tag: 1.12.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -126,7 +126,7 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= Unreleased =
+= 1.12.1 (2026-12-29) =
 No schema change.
 
 * Fixed: with WP_DEBUG on, an email's report printed a PHP deprecation
