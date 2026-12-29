@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.10.0
+Stable tag: 1.11.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -126,7 +126,7 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= Unreleased =
+= 1.11.0 (2026-12-29) =
 Choose the sending speed per second, per minute or per hour. No schema change.
 
 * New: Settings > Newsletter > Sending takes a number and a unit -- emails per
