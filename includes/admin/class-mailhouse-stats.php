@@ -631,16 +631,20 @@ class Mailhouse_Stats {
 	}
 
 	/**
-	 * One email's totals, over everybody it was ever sent to.
+	 * One email's totals, over everybody one send of it went to.
 	 *
 	 * @param int  $campaign_id Email id.
 	 * @param bool $fresh       Count again rather than use a recent count.
-	 * @return array{total:int,sent:int,pending:int,failed:int,skipped:int,opened:int,clicked:int,unsubscribed:int,bounced:int,hard:int,complained:int,first:string,last:string}
+	 * @param int  $round       Which send: 0 the first (with anybody it reached
+	 *                          late, by a resend to the people who had not got
+	 *                          it), 1 and up each resend to everybody.
+	 * @return array{id:int,round:int,total:int,sent:int,pending:int,failed:int,skipped:int,opened:int,clicked:int,unsubscribed:int,bounced:int,hard:int,complained:int,first:string,last:string}
 	 */
-	public static function campaign( $campaign_id, $fresh = false ) {
+	public static function campaign( $campaign_id, $fresh = false, $round = 0 ) {
 		global $wpdb;
 
-		$key    = 'mailhouse_cstats_' . (int) $campaign_id;
+		$round  = max( 0, (int) $round );
+		$key    = 'mailhouse_cstats_' . (int) $campaign_id . ( $round ? '_' . $round : '' );
 		$cached = $fresh ? false : get_transient( $key );
 
 		if ( is_array( $cached ) ) {
@@ -666,13 +670,17 @@ class Mailhouse_Stats {
 					SUM(complained_at IS NOT NULL) AS complained,
 					MIN(sent_at) AS first,
 					MAX(sent_at) AS last
-				 FROM {$queue} WHERE campaign_id = %d",
-				(int) $campaign_id
+				 FROM {$queue} WHERE campaign_id = %d AND send_round = %d",
+				(int) $campaign_id,
+				$round
 			),
 			ARRAY_A
 		);
 
-		$stats = array( 'id' => (int) $campaign_id );
+		$stats = array(
+			'id'    => (int) $campaign_id,
+			'round' => $round,
+		);
 
 		foreach ( array( 'total', 'sent', 'pending', 'failed', 'skipped', 'opened', 'clicked', 'unsubscribed', 'bounced', 'hard', 'complained' ) as $name ) {
 			$stats[ $name ] = isset( $row[ $name ] ) ? (int) $row[ $name ] : 0;
@@ -905,9 +913,10 @@ class Mailhouse_Stats {
 		$queue = Mailhouse_Queue::table();
 		$tz    = wp_timezone();
 		$now   = $now ? (int) $now : time();
+		$round = isset( $stats['round'] ) ? (int) $stats['round'] : 0;
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		$latest = (string) $wpdb->get_var( $wpdb->prepare( "SELECT GREATEST(COALESCE(MAX(opened_at), ''), COALESCE(MAX(clicked_at), ''), COALESCE(MAX(sent_at), '')) FROM {$queue} WHERE campaign_id = %d", (int) $campaign_id ) );
+		$latest = (string) $wpdb->get_var( $wpdb->prepare( "SELECT GREATEST(COALESCE(MAX(opened_at), ''), COALESCE(MAX(clicked_at), ''), COALESCE(MAX(sent_at), '')) FROM {$queue} WHERE campaign_id = %d AND send_round = %d", (int) $campaign_id, $round ) );
 
 		$first = ( new DateTimeImmutable( $stats['first'], new DateTimeZone( 'UTC' ) ) )->setTimezone( $tz );
 		$last  = ( new DateTimeImmutable( '' !== $latest ? $latest : $stats['last'], new DateTimeZone( 'UTC' ) ) )->setTimezone( $tz );
@@ -922,7 +931,7 @@ class Mailhouse_Stats {
 			$end = max( $end, min( $start->modify( '+24 hours' ), self::bucket_next( self::bucket_start( ( new DateTimeImmutable( '@' . $now ) )->setTimezone( $tz ), 'hour' ), 'hour' ) ) );
 		}
 
-		$where = array( $wpdb->prepare( 'campaign_id = %d', (int) $campaign_id ) );
+		$where = array( $wpdb->prepare( 'campaign_id = %d AND send_round = %d', (int) $campaign_id, $round ) );
 		$out   = self::align(
 			self::buckets( $start, $end, $group ),
 			array(
@@ -958,9 +967,10 @@ class Mailhouse_Stats {
 	 * @param string $view        One of recipient_views().
 	 * @param int    $page        Page, from 1.
 	 * @param int    $per_page    Rows per page.
+	 * @param int    $round       Which send, as campaign().
 	 * @return array{rows:object[],total:int}
 	 */
-	public static function recipients( $campaign_id, $view, $page = 1, $per_page = 50 ) {
+	public static function recipients( $campaign_id, $view, $page = 1, $per_page = 50, $round = 0 ) {
 		global $wpdb;
 
 		$columns = array(
@@ -983,16 +993,17 @@ class Mailhouse_Stats {
 		$per_page    = max( 1, min( 200, (int) $per_page ) );
 
 		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
-		$total = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$queue} q WHERE q.campaign_id = %d AND {$condition}", (int) $campaign_id ) );
+		$total = (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$queue} q WHERE q.campaign_id = %d AND q.send_round = %d AND {$condition}", (int) $campaign_id, (int) $round ) );
 
 		$rows = (array) $wpdb->get_results(
 			$wpdb->prepare(
 				"SELECT q.subscriber_id, q.email, q.status, q.sent_at, q.opened_at, q.clicked_at, q.opens, q.clicks, q.bounced_at, q.bounce_class, q.bounce_reason, q.complained_at, q.unsubscribed_at, q.error, {$when} AS happened_at,
 					s.email AS current_email, s.first_name, s.last_name
 				 FROM {$queue} q LEFT JOIN {$subscribers} s ON s.id = q.subscriber_id
-				 WHERE q.campaign_id = %d AND {$condition}
+				 WHERE q.campaign_id = %d AND q.send_round = %d AND {$condition}
 				 ORDER BY happened_at DESC, q.id DESC LIMIT %d OFFSET %d",
 				(int) $campaign_id,
+				(int) $round,
 				$per_page,
 				( $page - 1 ) * $per_page
 			)

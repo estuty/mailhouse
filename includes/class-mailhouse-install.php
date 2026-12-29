@@ -15,7 +15,7 @@ class Mailhouse_Install {
 	/**
 	 * Schema version. Bumped whenever a CREATE TABLE below changes.
 	 */
-	const DB_VERSION = '1.8.0';
+	const DB_VERSION = '1.12.0';
 
 	/**
 	 * Option holding the installed schema version.
@@ -168,9 +168,11 @@ class Mailhouse_Install {
 			) {$collate};"
 		);
 
-		// One row per recipient per campaign. It starts life as a queue entry
-		// and stays on afterwards as the send record, which is what the open
-		// and click columns hang off.
+		// One row per recipient per campaign per send. It starts life as a
+		// queue entry and stays on afterwards as the send record, which is
+		// what the open and click columns hang off. send_round is 0 for the
+		// first send, and counts up each time an email is sent again to
+		// everybody on its list (Mailhouse_Resend).
 		$queue = self::table( 'queue' );
 		dbDelta(
 			"CREATE TABLE {$queue} (
@@ -200,8 +202,9 @@ class Mailhouse_Install {
 				bounce_reason varchar(300) DEFAULT NULL,
 				complained_at datetime DEFAULT NULL,
 				unsubscribed_at datetime DEFAULT NULL,
+				send_round smallint(5) unsigned NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
-				UNIQUE KEY campaign_subscriber (campaign_id,subscriber_id),
+				UNIQUE KEY campaign_subscriber_round (campaign_id,subscriber_id,send_round),
 				UNIQUE KEY remote_job (remote_job_id),
 				KEY status_scheduled (status,scheduled_at),
 				KEY campaign_status (campaign_id,status),
@@ -344,7 +347,47 @@ class Mailhouse_Install {
 			$wpdb->query( "UPDATE {$subscribers} SET bounced_at = updated_at WHERE status = 'bounced' AND bounced_at IS NULL" );
 		}
 
+		// Before 1.12.0 one person could have one row per email, and the
+		// unique key said so. It now says one per email per send: dbDelta
+		// has added the wider key above, and never drops one, so the old
+		// key goes here. Until it has gone, a second send to everybody would
+		// be refused row by row, and Mailhouse_Resend says so rather than
+		// offer it.
+		self::drop_old_queue_key();
+
 		update_option( self::DB_OPTION, self::DB_VERSION );
+	}
+
+	/**
+	 * Drop the unique key on (campaign, subscriber) that came before send rounds.
+	 *
+	 * Only once the wider key is there to stand in for it, so that at no
+	 * moment does nothing stop a double click from queueing somebody twice.
+	 *
+	 * @return bool Whether the old key is gone.
+	 */
+	public static function drop_old_queue_key() {
+		global $wpdb;
+
+		$queue = self::table( 'queue' );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$keys = array_map( 'strval', (array) $wpdb->get_col( "SHOW INDEX FROM {$queue}", 2 ) );
+
+		if ( ! in_array( 'campaign_subscriber', $keys, true ) ) {
+			return true;
+		}
+
+		if ( ! in_array( 'campaign_subscriber_round', $keys, true ) ) {
+			return false;
+		}
+
+		$wpdb->query( "ALTER TABLE {$queue} DROP INDEX campaign_subscriber" );
+
+		$keys = array_map( 'strval', (array) $wpdb->get_col( "SHOW INDEX FROM {$queue}", 2 ) );
+		// phpcs:enable
+
+		return ! in_array( 'campaign_subscriber', $keys, true );
 	}
 
 	/**

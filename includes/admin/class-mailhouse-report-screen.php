@@ -43,9 +43,17 @@ class Mailhouse_Report_Screen {
 		}
 
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- a read-only view.
-		$id   = isset( $_GET['email'] ) ? absint( $_GET['email'] ) : 0;
-		$view = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'opened';
-		$page = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
+		$id     = isset( $_GET['email'] ) ? absint( $_GET['email'] ) : 0;
+		$view   = isset( $_GET['view'] ) ? sanitize_key( wp_unslash( $_GET['view'] ) ) : 'opened';
+		$page   = isset( $_GET['paged'] ) ? max( 1, absint( $_GET['paged'] ) ) : 1;
+		$round  = isset( $_GET['round'] ) ? absint( $_GET['round'] ) : 0;
+		$notice = Mailhouse_Resend::notice(
+			array(
+				'resend' => isset( $_GET['resend'] ) ? sanitize_key( wp_unslash( $_GET['resend'] ) ) : '',
+				'queued' => isset( $_GET['queued'] ) ? absint( $_GET['queued'] ) : 0,
+				'why'    => isset( $_GET['why'] ) ? sanitize_key( wp_unslash( $_GET['why'] ) ) : '',
+			)
+		);
 		// phpcs:enable
 
 		$post = $id ? get_post( $id ) : null;
@@ -61,7 +69,9 @@ class Mailhouse_Report_Screen {
 			return;
 		}
 
-		$stats  = Mailhouse_Stats::campaign( $id, true );
+		$rounds = Mailhouse_Resend::rounds( $id );
+		$round  = in_array( $round, $rounds, true ) ? $round : 0;
+		$stats  = Mailhouse_Stats::campaign( $id, true, $round );
 		$types  = Mailhouse_Emails::types();
 		$type   = Mailhouse_Emails::type( $post );
 		$opens  = Mailhouse_Stats::tracking( 'opens' );
@@ -79,6 +89,12 @@ class Mailhouse_Report_Screen {
 			<h1 class="wp-heading-inline"><?php echo esc_html( get_the_title( $post ) ); ?></h1>
 			<a class="page-title-action" href="<?php echo esc_url( (string) get_edit_post_link( $id ) ); ?>"><?php esc_html_e( 'Edit email', 'mailhouse' ); ?></a>
 			<hr class="wp-header-end" />
+
+			<?php if ( $notice ) : ?>
+				<div class="notice notice-<?php echo esc_attr( $notice[0] ); ?> inline"><p><?php echo esc_html( $notice[1] ); ?></p></div>
+			<?php endif; ?>
+
+			<?php $this->rounds( $id, $rounds, $round ); ?>
 
 			<p class="mailhouse-report__meta">
 				<?php
@@ -110,6 +126,7 @@ class Mailhouse_Report_Screen {
 				<div class="mailhouse-panel">
 					<p><?php esc_html_e( 'This email has not been sent to anybody yet, so there is nothing to report.', 'mailhouse' ); ?></p>
 				</div>
+				<?php $this->resend( $post ); ?>
 				</div>
 				<?php
 				return;
@@ -161,7 +178,390 @@ class Mailhouse_Report_Screen {
 			</section>
 
 			<?php $this->recipients( $id, $stats, $view, $page, $opens, $clicks ); ?>
+
+			<?php $this->missed( $post ); ?>
+
+			<?php $this->resend( $post ); ?>
 		</div>
+		<?php
+	}
+
+	/**
+	 * The address of one view of one send of an email's report.
+	 *
+	 * @param int   $id    Email id.
+	 * @param int   $round The send.
+	 * @param array $args  Extra query arguments.
+	 * @return string
+	 */
+	protected static function round_url( $id, $round, $args = array() ) {
+		return self::url( $id, $round ? array_merge( $args, array( 'round' => (int) $round ) ) : $args );
+	}
+
+	/**
+	 * What one send of an email is called.
+	 *
+	 * @param int     $round   The send.
+	 * @param array[] $history From Mailhouse_Resend::history().
+	 * @return string
+	 */
+	public static function round_label( $round, $history ) {
+		if ( ! $round ) {
+			return __( 'First send', 'mailhouse' );
+		}
+
+		foreach ( $history as $entry ) {
+			if ( Mailhouse_Resend::ALL === $entry['mode'] && (int) $entry['round'] === (int) $round ) {
+				return sprintf(
+					/* translators: %s: date. */
+					__( 'Sent to everybody again, %s', 'mailhouse' ),
+					mailhouse_date( (string) $entry['at'] )
+				);
+			}
+		}
+
+		/* translators: %d: which send. */
+		return sprintf( __( 'Send %d', 'mailhouse' ), (int) $round + 1 );
+	}
+
+	/**
+	 * Choose a send, when an email went to everybody more than once.
+	 *
+	 * @param int   $id     Email id.
+	 * @param int[] $rounds Its sends.
+	 * @param int   $round  The one shown.
+	 * @return void
+	 */
+	protected function rounds( $id, $rounds, $round ) {
+		if ( count( $rounds ) < 2 ) {
+			return;
+		}
+
+		$history = Mailhouse_Resend::history( $id );
+		$last    = end( $rounds );
+
+		?>
+		<nav aria-label="<?php esc_attr_e( 'Which send', 'mailhouse' ); ?>">
+			<ul class="subsubsub mailhouse-views mailhouse-rounds">
+				<?php foreach ( $rounds as $each ) : ?>
+					<li>
+						<a href="<?php echo esc_url( self::round_url( $id, $each ) ); ?>" <?php echo $each === $round ? 'class="current" aria-current="page"' : ''; ?>><?php echo esc_html( self::round_label( $each, $history ) ); ?></a><?php echo $each === $last ? '' : ' |'; ?>
+					</li>
+				<?php endforeach; ?>
+			</ul>
+		</nav>
+		<div class="clear"></div>
+		<p class="description">
+			<?php esc_html_e( 'Each send to everybody has a report of its own, so the first send’s opens and clicks stay as they were. Below them is who has not got the email from any send.', 'mailhouse' ); ?>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Who has not got the email, and why.
+	 *
+	 * @param WP_Post $post Email.
+	 * @return void
+	 */
+	protected function missed( $post ) {
+		$why = Mailhouse_Resend::unavailable( $post );
+
+		if ( in_array( $why, array( 'central', 'automatic', 'missing' ), true ) ) {
+			return;
+		}
+
+		$missed = Mailhouse_Resend::missed( $post->ID, true );
+		$labels = Mailhouse_Resend::reasons();
+		$help   = Mailhouse_Resend::reason_help();
+
+		?>
+		<section class="mailhouse-panel" id="mailhouse-missed" aria-labelledby="mailhouse-missed-title">
+			<h2 id="mailhouse-missed-title"><?php esc_html_e( 'Who has not got it', 'mailhouse' ); ?></h2>
+			<p>
+				<?php
+				echo esc_html(
+					sprintf(
+						/* translators: %s: number of people. */
+						_n( '%s person has it.', '%s people have it.', $missed['got'], 'mailhouse' ),
+						number_format_i18n( $missed['got'] )
+					)
+				);
+
+				echo ' ';
+
+				echo esc_html(
+					$missed['missed']
+						? sprintf(
+							/* translators: %s: number of people. */
+							_n( '%s person on the list has not, for this reason:', '%s people on the list have not, for these reasons:', $missed['missed'], 'mailhouse' ),
+							number_format_i18n( $missed['missed'] )
+						)
+						: __( 'Everybody on the list has it.', 'mailhouse' )
+				);
+				?>
+			</p>
+
+			<?php if ( $missed['missed'] ) : ?>
+				<div class="mailhouse-table-scroll">
+					<table class="widefat striped mailhouse-stats-table mailhouse-missed">
+						<thead>
+							<tr>
+								<th scope="col"><?php esc_html_e( 'Why', 'mailhouse' ); ?></th>
+								<th scope="col" class="num"><?php esc_html_e( 'People', 'mailhouse' ); ?></th>
+								<th scope="col"><?php esc_html_e( 'What it means', 'mailhouse' ); ?></th>
+							</tr>
+						</thead>
+						<tbody>
+							<?php foreach ( array_filter( $missed['reasons'] ) as $reason => $count ) : ?>
+								<tr>
+									<th scope="row"><?php echo esc_html( $labels[ $reason ] ); ?></th>
+									<td class="num"><?php echo esc_html( number_format_i18n( $count ) ); ?></td>
+									<td>
+										<?php echo esc_html( $help[ $reason ] ); ?>
+										<?php
+										$details = in_array( $reason, array( 'failed', 'uncertain' ), true ) ? $missed['failures'] : ( in_array( $reason, array( 'skipped', 'cancelled' ), true ) ? $missed['skips'] : array() );
+										?>
+										<?php if ( $details && in_array( $reason, array( 'failed', 'skipped' ), true ) ) : ?>
+											<ul class="mailhouse-reasons">
+												<?php foreach ( $details as $detail ) : ?>
+													<li><?php echo esc_html( number_format_i18n( $detail['count'] ) . ' × ' . $detail['reason'] ); ?></li>
+												<?php endforeach; ?>
+											</ul>
+										<?php endif; ?>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
+				<p class="description">
+					<?php esc_html_e( 'Each person is counted once, under the first reason that fits. A spam complaint unsubscribes the person who made it, so complaints are counted with the unsubscribed.', 'mailhouse' ); ?>
+				</p>
+			<?php endif; ?>
+		</section>
+		<?php
+	}
+
+	/**
+	 * Send the email again: to the people who have not got it, or to everybody.
+	 *
+	 * @param WP_Post $post Email.
+	 * @return void
+	 */
+	protected function resend( $post ) {
+		$why = Mailhouse_Resend::unavailable( $post );
+
+		if ( in_array( $why, array( 'automatic', 'missing' ), true ) ) {
+			return;
+		}
+
+		$history = Mailhouse_Resend::history( $post->ID );
+
+		?>
+		<section class="mailhouse-panel mailhouse-resend" id="mailhouse-resend" aria-labelledby="mailhouse-resend-title">
+			<h2 id="mailhouse-resend-title"><?php esc_html_e( 'Send it again', 'mailhouse' ); ?></h2>
+
+			<?php if ( '' !== $why ) : ?>
+				<p><?php echo esc_html( Mailhouse_Resend::unavailable_message( $why ) ); ?></p>
+			<?php else : ?>
+				<?php
+				$counts = Mailhouse_Resend::counts( $post->ID );
+				$all_ok = '' === Mailhouse_Resend::unavailable( $post, Mailhouse_Resend::ALL );
+				$tag_id = (int) get_post_meta( $post->ID, '_mailhouse_tag', true );
+				$tag    = $tag_id ? Mailhouse_Tags::get( $tag_id ) : null;
+				$pace   = Mailhouse_Pace::rate();
+				$asks   = array(
+					Mailhouse_Resend::MISSED => sprintf(
+						/* translators: %s: number of people. */
+						_n( 'Send this email to the %s person who has not got it?', 'Send this email to the %s people who have not got it?', $counts['missed'], 'mailhouse' ),
+						number_format_i18n( $counts['missed'] )
+					),
+					Mailhouse_Resend::ALL    => sprintf(
+						/* translators: 1: number of people, 2: number of people. */
+						__( 'Send this email to all %1$s people on the list again? %2$s of them already have it and will get it a second time. This cannot be undone.', 'mailhouse' ),
+						number_format_i18n( $counts['all'] ),
+						number_format_i18n( $counts['got'] )
+					),
+				);
+				?>
+				<p>
+					<?php
+					echo esc_html(
+						$tag
+							? sprintf(
+								/* translators: %s: tag name. */
+								__( 'Only people subscribed now and tagged %s are sent it. Nobody unconfirmed, unsubscribed or bounced is.', 'mailhouse' ),
+								$tag->name
+							)
+							: __( 'Only people subscribed now are sent it. Nobody unconfirmed, unsubscribed or bounced is.', 'mailhouse' )
+					);
+					echo ' ';
+					echo esc_html(
+						sprintf(
+							/* translators: 1: number of emails, 2: unit, such as "emails per minute". */
+							__( 'It goes through the queue at this site’s sending speed, %1$s %2$s.', 'mailhouse' ),
+							number_format_i18n( $pace['count'] ),
+							Mailhouse_Pace::units()[ $pace['unit'] ]
+						)
+					);
+					?>
+				</p>
+
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="mailhouse-resend-form" data-asks="<?php echo esc_attr( (string) wp_json_encode( $asks ) ); ?>">
+					<input type="hidden" name="action" value="mailhouse_resend_campaign" />
+					<input type="hidden" name="email" value="<?php echo esc_attr( (string) $post->ID ); ?>" />
+					<input type="hidden" name="mailhouse_resend_seq" value="<?php echo esc_attr( (string) count( $history ) ); ?>" />
+					<?php wp_nonce_field( 'mailhouse_resend_campaign_' . $post->ID ); ?>
+
+					<fieldset>
+						<legend class="screen-reader-text"><?php esc_html_e( 'Who to send it to', 'mailhouse' ); ?></legend>
+						<p>
+							<label>
+								<input type="radio" name="mailhouse_resend_mode" value="<?php echo esc_attr( Mailhouse_Resend::MISSED ); ?>" <?php checked( $counts['missed'] > 0 ); ?> <?php disabled( ! $counts['missed'] ); ?> />
+								<strong>
+									<?php
+									echo esc_html(
+										sprintf(
+											/* translators: %s: number of people. */
+											_n( 'Only the people who have not got it: %s person', 'Only the people who have not got it: %s people', $counts['missed'], 'mailhouse' ),
+											number_format_i18n( $counts['missed'] )
+										)
+									);
+									?>
+								</strong>
+							</label><br />
+							<span class="description"><?php esc_html_e( 'Those whose message failed or was skipped, and those subscribed now who were never sent it, such as people who joined after it went. Nobody who has it gets it again.', 'mailhouse' ); ?></span>
+						</p>
+						<p>
+							<label>
+								<input type="radio" name="mailhouse_resend_mode" value="<?php echo esc_attr( Mailhouse_Resend::ALL ); ?>" <?php disabled( ! $all_ok || ! $counts['all'] ); ?> />
+								<strong>
+									<?php
+									echo esc_html(
+										sprintf(
+											/* translators: %s: number of people. */
+											_n( 'Everybody on the list: %s person', 'Everybody on the list: %s people', $counts['all'], 'mailhouse' ),
+											number_format_i18n( $counts['all'] )
+										)
+									);
+									?>
+								</strong>
+							</label><br />
+							<?php if ( ! $all_ok ) : ?>
+								<span class="description"><?php echo esc_html( Mailhouse_Resend::unavailable_message( 'schema' ) ); ?></span>
+							<?php else : ?>
+								<span class="description"><?php esc_html_e( 'A send of its own, with its own report. The first send’s opens, clicks and report stay as they are.', 'mailhouse' ); ?></span>
+							<?php endif; ?>
+						</p>
+					</fieldset>
+
+					<?php if ( $all_ok && $counts['all'] ) : ?>
+						<div class="notice notice-warning inline mailhouse-resend-warning">
+							<p>
+								<strong><?php esc_html_e( 'Sending to everybody again sends the same email twice to people who already have it.', 'mailhouse' ); ?></strong>
+								<?php
+								echo esc_html(
+									sprintf(
+										/* translators: %s: number of people. */
+										_n( '%s person already has it.', '%s people already have it.', $counts['got'], 'mailhouse' ),
+										number_format_i18n( $counts['got'] )
+									)
+								);
+								?>
+								<?php esc_html_e( 'Getting the same email twice is a common reason for people to unsubscribe or mark it as spam. Keep it for a correction that everybody needs to see.', 'mailhouse' ); ?>
+							</p>
+							<p>
+								<label>
+									<input type="checkbox" name="mailhouse_resend_sure" value="1" />
+									<?php
+									echo esc_html(
+										sprintf(
+											/* translators: %s: number of people. */
+											_n( 'I understand that %s person will get this email a second time.', 'I understand that %s people will get this email a second time.', $counts['got'], 'mailhouse' ),
+											number_format_i18n( $counts['got'] )
+										)
+									);
+									?>
+								</label>
+							</p>
+						</div>
+					<?php endif; ?>
+
+					<p>
+						<button type="submit" class="button button-primary" <?php disabled( ! $counts['missed'] && ( ! $all_ok || ! $counts['all'] ) ); ?>><?php esc_html_e( 'Resend', 'mailhouse' ); ?></button>
+					</p>
+				</form>
+				<script>
+					( function () {
+						var form = document.querySelector( '.mailhouse-resend-form' );
+
+						if ( ! form ) {
+							return;
+						}
+
+						var asks = JSON.parse( form.getAttribute( 'data-asks' ) || '{}' );
+
+						form.addEventListener( 'submit', function ( event ) {
+							var mode = form.querySelector( 'input[name="mailhouse_resend_mode"]:checked' );
+							var sure = form.querySelector( 'input[name="mailhouse_resend_sure"]' );
+
+							if ( ! mode ) {
+								event.preventDefault();
+								return;
+							}
+
+							if ( 'all' === mode.value && sure && ! sure.checked ) {
+								event.preventDefault();
+								sure.focus();
+								window.alert( <?php echo wp_json_encode( __( 'Tick the box that says who will get it a second time first.', 'mailhouse' ) ); ?> );
+								return;
+							}
+
+							if ( ! window.confirm( asks[ mode.value ] || '' ) ) {
+								event.preventDefault();
+							}
+						} );
+					}() );
+				</script>
+			<?php endif; ?>
+
+			<?php if ( $history ) : ?>
+				<h3><?php esc_html_e( 'Sent again before', 'mailhouse' ); ?></h3>
+				<ul class="mailhouse-resend-history">
+					<?php foreach ( array_reverse( $history ) as $entry ) : ?>
+						<li>
+							<?php
+							$user = ! empty( $entry['by'] ) ? get_userdata( (int) $entry['by'] ) : false;
+							$text = Mailhouse_Resend::ALL === $entry['mode']
+								? sprintf(
+									/* translators: 1: date, 2: number of people. */
+									__( '%1$s: to everybody again, %2$s queued.', 'mailhouse' ),
+									mailhouse_date( (string) $entry['at'] ),
+									number_format_i18n( (int) $entry['queued'] )
+								)
+								: sprintf(
+									/* translators: 1: date, 2: number of people. */
+									__( '%1$s: to the people who had not got it, %2$s queued.', 'mailhouse' ),
+									mailhouse_date( (string) $entry['at'] ),
+									number_format_i18n( (int) $entry['queued'] )
+								);
+
+							echo esc_html( $text );
+
+							if ( $user ) {
+								/* translators: %s: user's display name. */
+								echo ' ' . esc_html( sprintf( __( 'By %s.', 'mailhouse' ), $user->display_name ) );
+							}
+
+							if ( Mailhouse_Resend::ALL === $entry['mode'] ) {
+								printf( ' <a href="%s">%s</a>', esc_url( self::round_url( $post->ID, (int) $entry['round'] ) ), esc_html__( 'Its report', 'mailhouse' ) );
+							}
+							?>
+						</li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
+		</section>
 		<?php
 	}
 
@@ -262,7 +662,7 @@ class Mailhouse_Report_Screen {
 			'failed'       => $stats['failed'],
 		);
 		$per_page = 50;
-		$result   = Mailhouse_Stats::recipients( $id, $view, $page, $per_page );
+		$result   = Mailhouse_Stats::recipients( $id, $view, $page, $per_page, $stats['round'] );
 		$pages    = max( 1, (int) ceil( $result['total'] / $per_page ) );
 
 		?>
@@ -274,7 +674,7 @@ class Mailhouse_Report_Screen {
 					<?php $last = array_key_last( $views ); ?>
 					<?php foreach ( $views as $key => $label ) : ?>
 						<li>
-							<a href="<?php echo esc_url( self::url( $id, array( 'view' => $key ) ) . '#mailhouse-recipients-title' ); ?>" <?php echo $key === $view ? 'class="current" aria-current="page"' : ''; ?>>
+							<a href="<?php echo esc_url( self::round_url( $id, $stats['round'], array( 'view' => $key ) ) . '#mailhouse-recipients-title' ); ?>" <?php echo $key === $view ? 'class="current" aria-current="page"' : ''; ?>>
 								<?php echo esc_html( $label ); ?>
 								<span class="count">(<?php echo esc_html( number_format_i18n( $counts[ $key ] ) ); ?>)</span>
 							</a><?php echo $key === $last ? '' : ' |'; ?>
@@ -316,7 +716,7 @@ class Mailhouse_Report_Screen {
 				<?php if ( $pages > 1 ) : ?>
 					<p class="mailhouse-pager">
 						<?php if ( $page > 1 ) : ?>
-							<a class="button" href="<?php echo esc_url( self::url( $id, array( 'view' => $view, 'paged' => $page - 1 ) ) . '#mailhouse-recipients-title' ); ?>"><?php esc_html_e( 'Previous', 'mailhouse' ); ?></a>
+							<a class="button" href="<?php echo esc_url( self::round_url( $id, $stats['round'], array( 'view' => $view, 'paged' => $page - 1 ) ) . '#mailhouse-recipients-title' ); ?>"><?php esc_html_e( 'Previous', 'mailhouse' ); ?></a>
 						<?php endif; ?>
 						<span>
 							<?php
@@ -325,7 +725,7 @@ class Mailhouse_Report_Screen {
 							?>
 						</span>
 						<?php if ( $page < $pages ) : ?>
-							<a class="button" href="<?php echo esc_url( self::url( $id, array( 'view' => $view, 'paged' => $page + 1 ) ) . '#mailhouse-recipients-title' ); ?>"><?php esc_html_e( 'Next', 'mailhouse' ); ?></a>
+							<a class="button" href="<?php echo esc_url( self::round_url( $id, $stats['round'], array( 'view' => $view, 'paged' => $page + 1 ) ) . '#mailhouse-recipients-title' ); ?>"><?php esc_html_e( 'Next', 'mailhouse' ); ?></a>
 						<?php endif; ?>
 					</p>
 				<?php endif; ?>

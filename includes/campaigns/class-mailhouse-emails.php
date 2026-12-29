@@ -438,8 +438,11 @@ class Mailhouse_Emails {
 		$type       = self::type( $post );
 		$status     = self::status( $post );
 		$recipients = get_post_meta( $post->ID, '_mailhouse_tag', true );
-		$stats      = Mailhouse_Queue::campaign_stats( $post->ID );
 		$is_auto    = 'newsletter' !== $type;
+		// A finished email's figures are its first send's, as in its report;
+		// one still going counts every send, so that a resend's progress
+		// shows.
+		$stats      = Mailhouse_Queue::campaign_stats( $post->ID, $is_auto || 'sent' !== $status ? null : 0 );
 
 		?>
 		<p>
@@ -493,6 +496,24 @@ class Mailhouse_Emails {
 					);
 					?>
 				</p>
+				<?php if ( '' === Mailhouse_Resend::unavailable( $post ) ) : ?>
+					<?php $missed = Mailhouse_Resend::missed( $post->ID ); ?>
+					<?php if ( $missed['missed'] ) : ?>
+						<p class="description">
+							<?php
+							echo esc_html(
+								sprintf(
+									/* translators: 1: number of people, 2: reasons, such as "12 not confirmed, 3 failed". */
+									_n( '%1$s on the list has not got it: %2$s.', '%1$s on the list have not got it: %2$s.', $missed['missed'], 'mailhouse' ),
+									number_format_i18n( $missed['missed'] ),
+									Mailhouse_Resend::summary( $missed )
+								)
+							);
+							?>
+						</p>
+					<?php endif; ?>
+					<p><a class="button" href="<?php echo esc_url( Mailhouse_Report_Screen::url( $post->ID ) . '#mailhouse-resend' ); ?>"><?php esc_html_e( 'Resend…', 'mailhouse' ); ?></a></p>
+				<?php endif; ?>
 			<?php else : ?>
 				<p>
 					<?php
@@ -738,7 +759,8 @@ class Mailhouse_Emails {
 				break;
 
 			case 'mailhouse_stats':
-				$stats = Mailhouse_Queue::campaign_stats( $post_id );
+				// The first send. A send to everybody again is said below.
+				$stats = Mailhouse_Queue::campaign_stats( $post_id, 0 );
 
 				if ( ! $stats['total'] ) {
 					echo '&mdash;';
@@ -769,6 +791,8 @@ class Mailhouse_Emails {
 
 				echo implode( ' &middot; ', $parts ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- each part escaped above.
 
+				$this->resend_summary( $post );
+
 				if ( $stats['sent'] ) {
 					printf(
 						'<br /><a href="%s">%s</a>',
@@ -781,7 +805,66 @@ class Mailhouse_Emails {
 	}
 
 	/**
-	 * Add a duplicate link to the row actions.
+	 * In the Results column: who has not got a sent email and why, and any
+	 * send to everybody again.
+	 *
+	 * @param WP_Post $post Email.
+	 * @return void
+	 */
+	protected function resend_summary( $post ) {
+		$why = Mailhouse_Resend::unavailable( $post );
+
+		if ( 'central' === $why ) {
+			printf( '<br /><span class="description">%s</span>', esc_html__( 'From Mailhouse Central: resend it there.', 'mailhouse' ) );
+
+			return;
+		}
+
+		if ( ! in_array( $why, array( '', 'not_sent' ), true ) || ! in_array( self::status( $post ), array( 'sent', 'sending', 'paused' ), true ) ) {
+			return;
+		}
+
+		foreach ( Mailhouse_Resend::rounds( $post->ID ) as $round ) {
+			if ( $round ) {
+				$again = Mailhouse_Queue::campaign_stats( $post->ID, $round );
+
+				printf(
+					'<br /><a href="%s">%s</a>',
+					esc_url( Mailhouse_Report_Screen::url( $post->ID, array( 'round' => $round ) ) ),
+					esc_html(
+						sprintf(
+							/* translators: %s: number of emails sent. */
+							__( 'Sent to everybody again: %s sent', 'mailhouse' ),
+							number_format_i18n( $again['sent'] )
+						)
+					)
+				);
+			}
+		}
+
+		$missed = Mailhouse_Resend::missed( $post->ID );
+
+		if ( ! $missed['missed'] ) {
+			return;
+		}
+
+		printf(
+			'<br /><span class="mailhouse-missed-summary">%s</span> <a href="%s">%s</a>',
+			esc_html(
+				sprintf(
+					/* translators: 1: number of people, 2: reasons, such as "12 not confirmed, 3 failed". */
+					_n( '%1$s has not got it: %2$s.', '%1$s have not got it: %2$s.', $missed['missed'], 'mailhouse' ),
+					number_format_i18n( $missed['missed'] ),
+					Mailhouse_Resend::summary( $missed )
+				)
+			),
+			esc_url( Mailhouse_Report_Screen::url( $post->ID ) . '#mailhouse-missed' ),
+			'' === $why ? esc_html__( 'Why, and resend', 'mailhouse' ) : esc_html__( 'Why', 'mailhouse' )
+		);
+	}
+
+	/**
+	 * Add a duplicate link to the row actions, and a resend link to a sent email.
 	 *
 	 * @param array   $actions Row actions.
 	 * @param WP_Post $post    Post.
@@ -790,6 +873,14 @@ class Mailhouse_Emails {
 	public function row_actions( $actions, $post ) {
 		if ( self::POST_TYPE !== $post->post_type ) {
 			return $actions;
+		}
+
+		if ( '' === Mailhouse_Resend::unavailable( $post ) ) {
+			$actions['mailhouse_resend'] = sprintf(
+				'<a href="%s">%s</a>',
+				esc_url( Mailhouse_Report_Screen::url( $post->ID ) . '#mailhouse-resend' ),
+				esc_html__( 'Resend', 'mailhouse' )
+			);
 		}
 
 		$actions['mailhouse_duplicate'] = sprintf(

@@ -131,6 +131,12 @@ class Mailhouse_Queue {
 
 		update_post_meta( $post_id, '_mailhouse_status', $when ? 'scheduled' : 'sending' );
 
+		// When the list was read: whoever joined after it was not on it.
+		// Kept for the report's account of who did not get the email.
+		if ( $queued ) {
+			add_post_meta( $post_id, '_mailhouse_queued_at', mailhouse_now(), true );
+		}
+
 		if ( $when ) {
 			update_post_meta( $post_id, '_mailhouse_send_at', $scheduled );
 		}
@@ -694,10 +700,13 @@ class Mailhouse_Queue {
 		}
 
 		$failed = $attempts >= 3;
+		$reason = (string) Mailhouse_Mailer::last_result()['error'];
 		$fields = array(
 			'status'       => $failed ? 'failed' : 'pending',
 			'attempts'     => $attempts,
-			'error'        => __( 'Delivery failed. See the email log for the reason.', 'mailhouse' ),
+			// What the transport said, where it said anything: the report
+			// shows it beside the person. It was redacted when recorded.
+			'error'        => '' !== $reason ? substr( $reason, 0, 500 ) : __( 'Delivery failed. See the email log for the reason.', 'mailhouse' ),
 			// Back off rather than hammering a transport that is refusing
 			// everything.
 			'scheduled_at' => gmdate( 'Y-m-d H:i:s', time() + ( $attempts * 5 * MINUTE_IN_SECONDS ) ),
@@ -705,12 +714,9 @@ class Mailhouse_Queue {
 
 		if ( $remote ) {
 			// The centre is told the real reason at the time, so that it
-			// does not die with this site's log; and that the refusal was
-			// one that might have passed, tried as often as it is tried.
-			if ( '' !== (string) $result['error'] ) {
-				$fields['error'] = substr( (string) $result['error'], 0, 500 );
-			}
-
+			// does not die with this site's log (above); and that the
+			// refusal was one that might have passed, tried as often as it
+			// is tried.
 			if ( $failed ) {
 				$fields['error_class'] = 'transient';
 			}
@@ -826,10 +832,15 @@ class Mailhouse_Queue {
 
 		if ( in_array( $status, array( 'sending', 'scheduled' ), true ) ) {
 			update_post_meta( $campaign_id, '_mailhouse_status', 'sent' );
-			update_post_meta( $campaign_id, '_mailhouse_sent_count', $stats['sent'] );
+			update_post_meta( $campaign_id, '_mailhouse_sent_count', self::campaign_stats( $campaign_id, 0 )['sent'] );
+
+			Mailhouse_Resend::flush( $campaign_id );
 
 			/**
 			 * Fires when the last message of a campaign has gone out.
+			 *
+			 * Again after each resend (Mailhouse_Resend) has gone out: the
+			 * totals are then over every send.
 			 *
 			 * @param int   $campaign_id Campaign id.
 			 * @param array $stats       Campaign totals.
@@ -841,13 +852,16 @@ class Mailhouse_Queue {
 	/**
 	 * Totals for one campaign.
 	 *
-	 * @param int $campaign_id Campaign id.
+	 * @param int      $campaign_id Campaign id.
+	 * @param int|null $round       One send only: 0 the first, 1 and up each
+	 *                              resend to everybody. Null for every send.
 	 * @return array{total:int,pending:int,sent:int,failed:int,skipped:int,opened:int,clicked:int}
 	 */
-	public static function campaign_stats( $campaign_id ) {
+	public static function campaign_stats( $campaign_id, $round = null ) {
 		global $wpdb;
 
 		$table = self::table();
+		$only  = null === $round ? '' : $wpdb->prepare( ' AND send_round = %d', (int) $round );
 
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
 		$row = $wpdb->get_row(
@@ -862,7 +876,7 @@ class Mailhouse_Queue {
 					SUM(status = 'cancelled') AS cancelled,
 					SUM(opened_at IS NOT NULL) AS opened,
 					SUM(clicked_at IS NOT NULL) AS clicked
-				 FROM {$table} WHERE campaign_id = %d",
+				 FROM {$table} WHERE campaign_id = %d{$only}",
 				(int) $campaign_id
 			),
 			ARRAY_A

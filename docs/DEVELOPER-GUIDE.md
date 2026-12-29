@@ -97,7 +97,7 @@ is no build step and no generated map.
 | `{prefix}mailhouse_subscribers` | One row per address. `manage_key` is the unsubscribe token; `confirm_key` is cleared on confirmation. `revision` counts changes to who the subscriber is and where they stand — see [Watching the list change](#watching-the-list-change). |
 | `{prefix}mailhouse_tags` | Tags. |
 | `{prefix}mailhouse_subscriber_tags` | Pivot, primary key on both columns. |
-| `{prefix}mailhouse_queue` | One row per recipient per campaign. Unique on `(campaign_id, subscriber_id)` — that key is what makes a double-click on Send harmless. Rows stay after sending and carry the open and click counts, and the id the transport gave the message. `claim_token` and `claimed_at` mark a row a batch has taken; `remote_job_id` and `reported` are reserved. |
+| `{prefix}mailhouse_queue` | One row per recipient per campaign per send. Unique on `(campaign_id, subscriber_id, send_round)` — that key is what makes a double-click on Send harmless. `send_round` is 0 for an email's first send and counts up for each resend to everybody (see [Resending](#resending)); before 1.12.0 the key was on `(campaign_id, subscriber_id)` alone, and the 1.12.0 upgrade drops it once the wider key exists. Rows stay after sending and carry the open and click counts, and the id the transport gave the message. `claim_token` and `claimed_at` mark a row a batch has taken; `remote_job_id` and `reported` are reserved. |
 | `{prefix}mailhouse_log` | One row per `wp_mail()` call. |
 | `{prefix}mailhouse_outbox`, `{prefix}mailhouse_inbox`, `{prefix}mailhouse_remote_campaigns` | The Mailhouse Central connection: changes waiting to be sent, commands received, and campaigns sent for the centre. Empty on a site that is not connected. |
 
@@ -177,7 +177,8 @@ both run it.
 | `mailhouse_subscribers_deleting` | Rows are about to be deleted | `array<int,object> $rows`, keyed by id; `string $reason` — `admin`, or `erasure` from the privacy eraser |
 | `mailhouse_subscribers_deleted` | Rows are deleted | `int[] $ids` |
 | `mailhouse_campaign_queued` | A campaign is queued | `int $campaign_id, int $queued` |
-| `mailhouse_campaign_finished` | Its last message goes out | `int $campaign_id, array $stats` |
+| `mailhouse_campaign_finished` | Its last message goes out (again after each resend) | `int $campaign_id, array $stats` |
+| `mailhouse_campaign_resent` | A sent campaign is queued again | `int $campaign_id, string $mode, int $queued, int $round` |
 | `mailhouse_phpmailer` | Just before send | `PHPMailer $mail, ?Mailhouse_Provider $provider` |
 | `mailhouse_optin_render` | A confirm, unsubscribe or preferences page is about to be printed, and the request to end | `string $title, string $body, int $status` |
 | `mailhouse_optin_plain` | A one-click unsubscribe is about to be answered in plain text | `string $text` |
@@ -607,6 +608,41 @@ longer keeps the pace either. A run also takes a database lock
 length of the run), so two runs that pass the transient check together cannot
 send at twice the speed: the second sees the lock and leaves.
 
+### Resending
+
+`Mailhouse_Resend` (`includes/campaigns/class-mailhouse-resend.php`) sends a
+finished campaign again. `start( $post_id, $mode, $expected )`:
+
+- `missed` — people subscribed now (and in the campaign's tag) with no row
+  that went or is going (`sent`, `pending`, `sending`, `paused`, `waiting`,
+  `uncertain`). Their latest `failed`, `skipped` or `cancelled` row goes back
+  to `pending` in place; anyone with no row at all gets one in round 0 by
+  `INSERT IGNORE … SELECT`. The first send is finished late, so its figures
+  include them.
+- `all` — everybody subscribed now (and in the tag), as round
+  `MAX(send_round) + 1`. The first send's rows, opens and clicks are untouched.
+  Refused (`schema`) while the pre-1.12.0 unique key is still there:
+  `rounds_supported()` checks.
+
+A double click: the form carries how many resends the campaign had
+(`count( history() )`), and `start()` refuses any other number; the work runs
+under `add_option( 'mailhouse_resend_lock_{id}' )`, an INSERT against a unique
+key, taken over after five minutes if a request died holding it; and behind
+both, the unique key refuses a second row per person per round. Only a campaign
+whose status is `sent` can be resent; `unavailable()` says why not otherwise
+(`central`, `automatic`, `not_sent`, `schema`). Rows go through the queue like
+any other, so the sending speed applies.
+
+`missed( $post_id )` says who has not got a campaign and why (cached five
+minutes once nothing is pending); `counts()` how many each mode would reach.
+`Mailhouse_Stats::campaign()`, `recipients()` and `campaign_timeline()` take a
+round (default 0), as does `Mailhouse_Queue::campaign_stats()` (default: every
+round). History is in the `_mailhouse_resends` post meta; when the list was
+first read, in `_mailhouse_queued_at`.
+
+From 1.12.0 a failed row of the site's own campaign keeps what the transport
+said in `error`, redacted, instead of pointing to the email log.
+
 ### The sending speed
 
 Settings → Newsletter → Sending stores a number (`batch_size`, default 20)
@@ -890,6 +926,7 @@ php tests/test-security.php  # email links need a POST, signed form time, CAPTCH
 php tests/test-central*.php  # the Mailhouse Central connection, one script per area
 php tests/test-tables.php    # converting the tables to InnoDB; changes them and puts them back
 php tests/test-pace.php      # the sending speed: per second, minute and hour, on a test clock
+php tests/test-resend.php    # resending: who each choice reaches, double clicks, rounds, the report
 ```
 
 `tests/helpers/webhook-signing.php` signs test callbacks the way Mailgun,

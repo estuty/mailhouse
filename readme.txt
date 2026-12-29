@@ -126,6 +126,28 @@ Advanced before uninstalling.
 
 == Changelog ==
 
+= Unreleased =
+Resend a sent email. Schema change: 1.12.0 (adds `send_round` to the queue and
+widens its unique key; the upgrade runs by itself).
+
+* New: a newsletter or post notification that has finished sending can be sent
+  again -- Resend in the Emails list, Resend... in its Sending panel, or Send it
+  again on its report. Choose only the people who have not got it (failed or
+  skipped, or subscribed now and never sent it) or everybody on the list. The
+  page says how many each choice reaches and asks before sending; sending to
+  everybody again also needs a box ticked saying how many will get it twice.
+* New: sending to everybody again is a send of its own with its own report.
+  The first send's opens, clicks and report stay as they were.
+* New: only people subscribed now are reached, never the unconfirmed,
+  unsubscribed or bounced. A resend goes through the queue at the site's
+  sending speed. Clicking twice sends it once.
+* New: the report and the Emails list say why the rest did not get it: failed
+  (with the transport's reason), skipped, not confirmed, unsubscribed, bounced,
+  outside the tag, or joined after it was sent.
+* New: a failed message keeps what the transport said, instead of "See the
+  email log".
+* Campaigns from Mailhouse Central cannot be resent here; their report says so.
+
 = 1.11.0 (2026-12-29) =
 Choose the sending speed per second, per minute or per hour. No schema change.
 
