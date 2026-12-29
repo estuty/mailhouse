@@ -186,6 +186,24 @@ unsubscribed and not delivered.
   own message id, so only providers that report back (see *Bounces and
   complaints*) fill this in. Counted from 1.8.0 on.
 
+**Who has not got it** compares the email with everybody on the list now. Each
+person is counted once, under the first reason that fits:
+
+| Reason | Means |
+|---|---|
+| Still to send | Queued, not sent yet. |
+| Failed | Refused three times, or refused for good. The transport's own words are listed, most common first. (For emails sent before 1.12.0 the reason is taken from the email log, if it still has it.) |
+| Skipped | Queued, then not sent — usually they unsubscribed before their turn. |
+| Outside the tag | The email went to one tag, and they are not in it. |
+| Not confirmed | They have not clicked the link in the confirmation email. |
+| Unsubscribed | They left, or marked an email as spam. |
+| Bounced | Their address was retired as undeliverable. |
+| Joined after it was sent | They joined, or confirmed, after the list for the email was read. |
+
+Under it, **Send it again** (see *Sending it again*). If the email was sent to
+everybody more than once, each send has its own report: pick **First send** or
+**Sent to everybody again, …** at the top.
+
 A subscriber's page (**Subscribers**, then their address) lists every email
 they were sent, and whether and when they opened and clicked it.
 
@@ -464,7 +482,43 @@ SMTP) is what helps. A site that was set up before there was a choice of unit
 keeps its number, per minute, exactly as before.
 
 Afterwards the email's row shows how many were sent, and opens and clicks if
-tracking is on.
+tracking is on. If some people on the list did not get it, the row says how
+many and why, with a link to the details.
+
+### Sending it again
+
+A newsletter or post notification that has **finished sending** can be sent
+again: **Resend** under it in the Emails list, **Resend…** in its Sending panel,
+or **Send it again** at the bottom of its report. You choose who gets it, and
+the page says how many people each choice reaches before you send:
+
+- **Only the people who have not got it.** Anyone whose message failed or was
+  skipped, and anyone subscribed now (and in the email's tag, if it has one)
+  who was never sent it — people who joined after it went, for example.
+  Nobody who has it gets it again. This finishes the first send: its report
+  counts them with everybody else.
+- **Everybody on the list.** Everyone subscribed now gets it, including the
+  people who already have it. This is a send of its own, with its **own
+  report** (pick it at the top of the report); the first send's opens, clicks
+  and report stay as they were. Because people get the same email twice, you
+  have to tick a box that says how many, as well as confirm. Keep it for a
+  correction everybody needs to see.
+
+Either way:
+
+- Only people **subscribed now** get it — never anyone unconfirmed,
+  unsubscribed (a spam complaint unsubscribes) or bounced.
+- It goes through the queue at your **sending speed**, like any send, and can
+  be paused and resumed the same way.
+- Clicking twice sends it once. A second click is told the resend was already
+  started.
+- Each resend is listed under **Sent again before** on the report, with who
+  made it.
+
+**Newsletters from Mailhouse Central cannot be resent here.** The centre
+decides who gets them and when, so the report says so and offers no button:
+send it again from Mailhouse Central. Emails that send themselves (welcome,
+confirmation and the like) have nothing to resend.
 
 > **Scheduled sends need cron.** WordPress runs scheduled work when somebody
 > visits the site. On a quiet site that can be late. If your host offers a real

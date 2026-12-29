@@ -39,6 +39,11 @@ mailhouse/
   generic is ever passed off as yours.
 - **New post notifications.** One email per post or a daily/weekly digest,
   sent automatically or held for review.
+- **Resend.** Send a sent email again, to only the people who have not got it
+  (failed, or joined since) or to everybody on the list as a send of its own,
+  with its own report. The report and the Emails list say why the rest did not
+  get it: failed (and why), skipped, not confirmed, unsubscribed, bounced,
+  outside the tag, or joined after it went.
 - **Sender control.** Force the From address and name, set a default Reply-To,
   send bounces back to a mailbox somebody reads.
 - **Email log.** Every message, its result, and the transport's own error text

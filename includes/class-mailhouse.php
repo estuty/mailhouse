@@ -53,6 +53,7 @@ class Mailhouse {
 			'notice'      => new Mailhouse_Notice(),
 			'emails'      => new Mailhouse_Emails(),
 			'queue'       => new Mailhouse_Queue(),
+			'resend'      => new Mailhouse_Resend(),
 			'automations' => new Mailhouse_Automations(),
 			'tracking'    => new Mailhouse_Tracking(),
 			'updater'     => new Mailhouse_Updater(),

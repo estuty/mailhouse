@@ -1057,7 +1057,7 @@ check( 'and holds nowhere an address could be', ! array_intersect( array( 'email
 check( 'an execution can be written down only once', (bool) $wpdb->get_var( "SHOW INDEX FROM {$remote_table} WHERE Key_name = 'execution_id' AND Non_unique = 0" ) ); // phpcs:ignore WordPress.DB
 check( 'the queue records when a message was handed to the transport', in_array( 'attempt_started_at', (array) $wpdb->get_col( "SHOW COLUMNS FROM {$queue_table}" ), true ) ); // phpcs:ignore WordPress.DB
 check( 'a job id can be in the queue only once', (bool) $wpdb->get_var( "SHOW INDEX FROM {$queue_table} WHERE Key_name = 'remote_job' AND Non_unique = 0" ) ); // phpcs:ignore WordPress.DB
-check( 'the schema version is 1.8.0', '1.8.0' === Mailhouse_Install::DB_VERSION && '1.8.0' === get_option( 'mailhouse_db_version' ) );
+check( 'the schema version is 1.12.0', '1.12.0' === Mailhouse_Install::DB_VERSION && '1.12.0' === get_option( 'mailhouse_db_version' ) );
 check( 'uninstalling removes the table with the others', false !== strpos( (string) file_get_contents( dirname( __DIR__ ) . '/includes/class-mailhouse-install.php' ), "array( 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' )" ) ); // phpcs:ignore
 
 // ---------------------------------------------------------------------------
