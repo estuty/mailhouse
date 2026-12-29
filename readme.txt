@@ -100,8 +100,9 @@ wins.
 
 = Will it send 10,000 emails? =
 
-It will, at the rate you set under Newsletter -> Sending, a batch a minute, from
-a queue that survives a timeout. Whether they arrive is down to the transport
+It will, at the speed you set under Newsletter -> Sending -- so many a second,
+a minute or an hour, never more and spread out evenly -- from a queue that
+survives a timeout. Whether they arrive is down to the transport
 and your domain's SPF, DKIM and DMARC records; no plugin can substitute for
 those.
 
@@ -124,6 +125,30 @@ Advanced before uninstalling.
 4. Writing a broadcast, with recipients and merge tags alongside.
 
 == Changelog ==
+
+= Unreleased =
+Choose the sending speed per second, per minute or per hour. No schema change.
+
+* New: Settings > Newsletter > Sending takes a number and a unit -- emails per
+  second, per minute or per hour -- in place of "Emails per minute". A site
+  that already has a number keeps it, per minute, so nothing changes until the
+  unit is changed.
+* New: the speed is kept, not only labelled. It is never exceeded in any one
+  second, minute or hour, wherever the window falls, and the emails are spread
+  out: per second one at a time at an even distance, never in a burst; per hour
+  a share every minute rather than all at the top of the hour. Every email
+  handed to the transport counts, Mailhouse Central's campaigns, confirmations
+  and welcome emails included; one skipped because its subscriber has left does
+  not.
+* New: under the field the page says what the speed comes to a minute, an hour
+  and a day, and says when this site cannot reach it -- the queue runs once a
+  minute for about 20 seconds, and the page knows from recent sends how long
+  each email takes. Tools > Status shows the speed too.
+* Changed: a run kicked off between the minute's runs (a campaign being queued
+  starts one) used to send another full batch inside the same minute. It now
+  sends only what the speed allows.
+* Changed: two runs of the queue can no longer overlap. A database lock keeps
+  the second out, as the claim already kept it from sending the same email.
 
 = 1.10.0 (2026-12-25) =
 Convert the plugin's tables to InnoDB from Settings > Central. No schema change.

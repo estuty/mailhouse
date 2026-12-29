@@ -773,6 +773,7 @@ echo "\n== The queue keeps the id, and behaves as it did ==\n";
 Mailhouse_Settings::set( array( 'mailer' => 'postmark', 'batch_size' => 50 ) );
 Mailhouse_Settings::flush();
 delete_transient( 'mailhouse_queue_lock' );
+Mailhouse_Pace::reset();
 
 $counter = 0;
 $http    = static function () use ( &$counter ) {
@@ -798,6 +799,7 @@ check( 'the campaign finished', 'sent' === Mailhouse_Emails::status( $campaign )
 $wpdb->query( $wpdb->prepare( "UPDATE {$queue} SET status = 'pending', attempts = 0, sent_at = NULL WHERE campaign_id = %d LIMIT 1", $campaign ) ); // phpcs:ignore
 update_post_meta( $campaign, '_mailhouse_status', 'sending' );
 delete_transient( 'mailhouse_queue_lock' );
+Mailhouse_Pace::reset();
 
 $http = static function () {
 	return mhf_reply( 500, 'oops' );

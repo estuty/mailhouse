@@ -925,6 +925,9 @@ function mhc_tally( $post_id ) {
  */
 function mhc_send() {
 	delete_transient( 'mailhouse_queue_lock' );
+	// Each call stands for a run some time after the last: what earlier calls
+	// sent no longer counts against the sending speed.
+	Mailhouse_Pace::reset();
 
 	return Mailhouse_Queue::process();
 }
@@ -1885,7 +1888,9 @@ $wpdb->update( $queue_table, array( 'status' => 'pending', 'claim_token' => null
 
 $GLOBALS['mhc_handed'] = array();
 mhc_send();
-check( 'a message whose turn comes after the deadline is not sent', 0 === count( $GLOBALS['mhc_handed'] ) && 'cancelled:2 pending:1 sent:2' === mhc_tally( $post_x ), mhc_tally( $post_x ) );
+// None of them reaches the transport, so none takes a turn of the sending
+// speed: the run goes on to the third, which is past its deadline as well.
+check( 'a message whose turn comes after the deadline is not sent', 0 === count( $GLOBALS['mhc_handed'] ) && 'cancelled:3 sent:2' === mhc_tally( $post_x ), mhc_tally( $post_x ) );
 
 Mailhouse_Central_Campaigns::local();
 $row = mhc_row( $payload['execution_id'] );
@@ -3261,6 +3266,36 @@ $wpdb->update( $queue_table, array( 'status' => 'waiting' ), array( 'campaign_id
 Mailhouse_Central_Campaigns::local();
 mhc_send();
 check( 'connected again before the deadline, it sends what it held', true === Mailhouse_Central_Campaigns::may_send() && 'sent:5' === mhc_tally( $post_s ) && 5 === count( $GLOBALS['mhc_handed'] ), mhc_tally( $post_s ) . ' ' . Mailhouse_Central_Identity::status() );
+
+echo "\nThe sending speed\n";
+
+// A campaign from the centre goes through the same queue, at the same speed.
+$five                           = mhc_people( 5 );
+list( $payload, $row, $post_p ) = mhc_prepared( $five );
+Mailhouse_Settings::set( array( 'batch_size' => 2, 'batch_unit' => 'hour' ) );
+Mailhouse_Settings::flush();
+$GLOBALS['mhc_handed'] = array();
+mhc_send();
+check( 'per hour, a run sends its share of the hour, not a batch', 'pending:4 sent:1' === mhc_tally( $post_p ) && 1 === count( $GLOBALS['mhc_handed'] ), mhc_tally( $post_p ) );
+
+// The next run, without forgetting what was sent: the next turn is half an
+// hour away.
+delete_transient( 'mailhouse_queue_lock' );
+Mailhouse_Queue::process();
+check( 'and the next run sends nothing before its turn', 'pending:4 sent:1' === mhc_tally( $post_p ) && 1 === count( $GLOBALS['mhc_handed'] ), mhc_tally( $post_p ) );
+
+// Per second, spread out: four left at four a second is three gaps of a
+// quarter of a second.
+Mailhouse_Settings::set( array( 'batch_size' => 4, 'batch_unit' => 'second' ) );
+Mailhouse_Settings::flush();
+$began = microtime( true );
+mhc_send();
+$took = microtime( true ) - $began;
+check( 'per second, the rest go spread out, each once', 'sent:5' === mhc_tally( $post_p ) && 5 === count( $GLOBALS['mhc_handed'] ) && 5 === count( array_unique( array_column( $GLOBALS['mhc_handed'], 'to' ) ) ) && $took >= 0.7, mhc_tally( $post_p ) . ' in ' . round( $took, 2 ) . ' s' );
+check( 'and each is owed to the centre as sent', 'sent:5' === mhc_tally( $post_p ) && 0 === (int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$queue_table} WHERE campaign_id = %d AND reported = 0", $post_p ) ) ); // phpcs:ignore WordPress.DB
+
+Mailhouse_Settings::set( array( 'batch_size' => 50, 'batch_unit' => 'minute' ) );
+Mailhouse_Settings::flush();
 
 // ---------------------------------------------------------------------------
 echo "\nDisconnecting\n";

@@ -157,9 +157,10 @@ class Mailhouse_Admin_Settings {
 						'title'  => __( 'Sending', 'mailhouse' ),
 						'fields' => array(
 							'batch_size' => array(
-								'label'       => __( 'Emails per minute', 'mailhouse' ),
-								'type'        => 'number',
-								'description' => __( 'The queue runs once a minute and sends this many. Keep it under whatever your host or provider allows -- 20 a minute is 28,000 a day.', 'mailhouse' ),
+								'label'       => __( 'Sending speed', 'mailhouse' ),
+								'type'        => 'rate',
+								'unit_key'    => 'batch_unit',
+								'description' => __( 'How fast email from the queue -- newsletters, Mailhouse Central campaigns, confirmations -- is handed to your transport. Keep it under the limit your host or provider sets. The number is never exceeded in any one second, minute or hour. Per second the emails are spread out evenly; per hour a few go each minute, not all at the top of the hour; per minute, up to the number each minute, as before.', 'mailhouse' ),
 							),
 						),
 					),
@@ -644,6 +645,8 @@ class Mailhouse_Admin_Settings {
 			$this->webhook_field();
 		} elseif ( 'palette' === $field['type'] ) {
 			$this->palette_field();
+		} elseif ( 'rate' === $field['type'] ) {
+			$this->rate_field( $key, $field );
 		} else {
 			$this->field( $key, $field );
 		}
@@ -802,6 +805,105 @@ class Mailhouse_Admin_Settings {
 				);
 				break;
 		}
+	}
+
+	/**
+	 * The sending speed: a number, a unit, and what the two come to.
+	 *
+	 * @param string $key   Setting key of the number.
+	 * @param array  $field Field definition; unit_key names the unit's setting.
+	 * @return void
+	 */
+	protected function rate_field( $key, $field ) {
+		$unit_key = isset( $field['unit_key'] ) ? $field['unit_key'] : 'batch_unit';
+		$rate     = Mailhouse_Pace::normalise(
+			array(
+				'count' => mailhouse_option( $key ),
+				'unit'  => mailhouse_option( $unit_key ),
+			)
+		);
+
+		printf(
+			'<input type="number" id="%s" name="%s" value="%s" class="small-text mailhouse-rate-count" min="1" max="%d" step="1" required /> ',
+			esc_attr( 'mailhouse-' . $key ),
+			esc_attr( 'mailhouse[' . $key . ']' ),
+			esc_attr( (string) $rate['count'] ),
+			(int) Mailhouse_Pace::MAX
+		);
+
+		printf(
+			'<label class="screen-reader-text" for="%1$s">%2$s</label><select id="%1$s" name="%3$s" class="mailhouse-rate-unit">',
+			esc_attr( 'mailhouse-' . $unit_key ),
+			esc_html__( 'Unit', 'mailhouse' ),
+			esc_attr( 'mailhouse[' . $unit_key . ']' )
+		);
+
+		foreach ( Mailhouse_Pace::units() as $unit => $label ) {
+			printf( '<option value="%s"%s>%s</option>', esc_attr( $unit ), selected( $rate['unit'], $unit, false ), esc_html( $label ) );
+		}
+
+		echo '</select>';
+
+		$reach = Mailhouse_Pace::reach( $rate );
+
+		// What the page needs to say the same again as the fields change,
+		// without a round trip: the measurements and the sentences.
+		$data = array(
+			'average'   => $reach['average'],
+			'budget'    => $reach['budget'],
+			'interval'  => Mailhouse_Pace::RUN_INTERVAL,
+			'windows'   => Mailhouse_Pace::UNITS,
+			'max'       => Mailhouse_Pace::MAX,
+			/* translators: 1: emails a minute, 2: an hour, 3: a day. */
+			'comes'     => __( 'That comes to about %1$s a minute, %2$s an hour and %3$s a day.', 'mailhouse' ),
+			/* translators: %s: seconds. */
+			'timed'     => __( 'Recent emails have taken about %s seconds each to hand to the transport.', 'mailhouse' ),
+			'untimed'   => __( 'This site has not timed a send yet; once a newsletter has gone out, this also says whether the transport can keep up.', 'mailhouse' ),
+			'ok'        => __( 'This site can keep up with that.', 'mailhouse' ),
+			/* translators: 1: seconds each run sends for, 2: emails a minute, 3: emails a day. */
+			'budget_no' => __( 'This site cannot reach that speed. The queue runs once a minute and sends for about %1$s seconds each time, and per second the emails are spread out, so it sends at most about %2$s a minute (%3$s a day).', 'mailhouse' ),
+			/* translators: 1: seconds each run sends for, 2: emails a minute, 3: emails a day. */
+			'slow_no'   => __( 'This site cannot reach that speed. The queue runs once a minute and sends for about %1$s seconds each time, and at the time each email takes it sends at most about %2$s a minute (%3$s a day).', 'mailhouse' ),
+		);
+
+		printf(
+			'<div class="mailhouse-rate-reach" aria-live="polite" data-mailhouse-rate="%s">%s</div>',
+			esc_attr( wp_json_encode( $data ) ),
+			wp_kses_post( self::reach_html( $reach, $data ) )
+		);
+	}
+
+	/**
+	 * What a speed comes to, as the settings page says it.
+	 *
+	 * @param array $reach From Mailhouse_Pace::reach().
+	 * @param array $text  The sentences, as rate_field() has them.
+	 * @return string HTML.
+	 */
+	public static function reach_html( $reach, $text ) {
+		$round = static function ( $number ) {
+			return number_format_i18n( $number >= 10 ? round( $number ) : round( $number, 1 ), $number >= 10 || floor( $number ) === (float) $number ? 0 : 1 );
+		};
+
+		$html = '<p class="description">' . esc_html(
+			sprintf( $text['comes'], $round( $reach['per_minute'] ), $round( $reach['per_hour'] ), $round( $reach['per_day'] ) )
+		) . '</p>';
+
+		if ( ! $reach['reachable'] ) {
+			$template = 'transport' === $reach['limit'] ? $text['slow_no'] : $text['budget_no'];
+
+			$html .= '<p class="mailhouse-rate-warning"><strong>' . esc_html(
+				sprintf( $template, $round( $reach['budget'] ), $round( $reach['reach_per_minute'] ), $round( $reach['reach_per_minute'] * 1440 ) )
+			) . '</strong></p>';
+		} elseif ( $reach['average'] > 0 ) {
+			$html .= '<p class="description">' . esc_html( $text['ok'] ) . '</p>';
+		}
+
+		$html .= '<p class="description">' . esc_html(
+			$reach['average'] > 0 ? sprintf( $text['timed'], number_format_i18n( $reach['average'], $reach['average'] < 0.1 ? 3 : 2 ) ) : $text['untimed']
+		) . '</p>';
+
+		return $html;
 	}
 
 	/**
@@ -1205,6 +1307,17 @@ class Mailhouse_Admin_Settings {
 					continue;
 				}
 
+				// The speed is two settings: the number, and its unit.
+				if ( 'rate' === $field['type'] ) {
+					$fields[ $key ] = $field;
+					$fields[ isset( $field['unit_key'] ) ? $field['unit_key'] : 'batch_unit' ] = array(
+						'type'    => 'select',
+						'options' => Mailhouse_Pace::units(),
+					);
+
+					continue;
+				}
+
 				$fields[ $key ] = $field;
 			}
 		}
@@ -1236,6 +1349,14 @@ class Mailhouse_Admin_Settings {
 		switch ( $type ) {
 			case 'checkbox':
 				return ! empty( $value );
+
+			case 'rate':
+				// Left empty, the speed stays what it was rather than dropping to one.
+				if ( '' === trim( (string) $value ) ) {
+					$value = mailhouse_option( $key, $default );
+				}
+
+				return min( Mailhouse_Pace::MAX, max( 1, (int) $value ) );
 
 			case 'number':
 				return max( 0, (int) $value );

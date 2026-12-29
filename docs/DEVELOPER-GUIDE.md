@@ -76,6 +76,7 @@ includes/
 ├── campaigns/
 │   ├── class-mailhouse-emails.php       The mailhouse_email post type
 │   ├── class-mailhouse-queue.php        Batched sending
+│   ├── class-mailhouse-pace.php         The sending speed: per second, minute or hour
 │   ├── class-mailhouse-automations.php  Confirmation, welcome, new post
 │   ├── class-mailhouse-merge-tags.php   {{tag|fallback}}
 │   ├── class-mailhouse-template.php     The HTML wrapper
@@ -205,6 +206,8 @@ both run it.
 | `mailhouse_update_repo` | Repository updates are read from | `string $repo` |
 | `mailhouse_innodb_available` | Whether the database is taken to offer InnoDB (from `SHOW ENGINES`; `null` if it would not say) | `bool\|null $available` |
 | `mailhouse_convert_budget` | Seconds one request of **Convert tables** starts tables for before handing the rest to the next (default 20) | `int $seconds` |
+| `mailhouse_sending_rate` | The sending speed, read from Settings → Newsletter → Sending. Return `count` (1–100,000) and `unit` (`second`, `minute` or `hour`) | `array $rate` |
+| `mailhouse_queue_time_budget` | Seconds one run of the queue may spend sending, waits included (default 20, at most 300) | `int $seconds` |
 
 ## Watching the list change
 
@@ -597,9 +600,59 @@ to `pending` after ten minutes, which is what became of them before claims
 existed. Rows a batch claimed and did not reach inside its time budget are
 handed straight back by `release()`.
 
-The transient is still there. It keeps the pace to one batch a minute, which
-is what "emails per minute" in the settings promises; it is no longer what
-stops a message going twice.
+The transient is still there. It tells `kick()` and a table conversion that a
+run is under way; it is not what stops a message going twice, and it no
+longer keeps the pace either. A run also takes a database lock
+(`GET_LOCK`, named for the site's database and table prefix, held for the
+length of the run), so two runs that pass the transient check together cannot
+send at twice the speed: the second sees the lock and leaves.
+
+### The sending speed
+
+Settings → Newsletter → Sending stores a number (`batch_size`, default 20)
+and a unit (`batch_unit`: `second`, `minute` or `hour`, default `minute`). A
+site saved before there was a unit has no `batch_unit` and gets the default, so its
+number keeps meaning what it always meant. `Mailhouse_Pace` keeps the queue to
+it, with two rules:
+
+- **Never more than the number in any one window** of a second, a minute or
+  an hour — a rolling window, wherever it falls, not a batch per run. Every
+  message handed to the transport is counted, whatever the transport said;
+  a row that never reaches it (unsubscribed, held, past its deadline) takes
+  nobody's turn.
+- **An even pace**: messages are kept a window ÷ number apart (the generic
+  cell rate algorithm). Per minute and per hour a run may make up the minute
+  since the last run, since the queue only runs once a minute; per second it
+  may not, so 5 a second is one every 200 ms, never a burst of five.
+
+`Mailhouse_Queue::process()` asks the pace before every message. If the next
+one may go, it claims a few rows (as many as the pace lets through in the next
+second, at most 50) and sends. If not yet, and the wait fits in what is left of
+the run's time budget (20 seconds, `mailhouse_queue_time_budget`), it sleeps;
+otherwise the run ends and the next one carries on. Rows claimed and not
+reached go back with `release()`, as before. In practice:
+
+| Speed | What a run does |
+|---|---|
+| 20 a minute | Sends up to 20, as before. A run that comes a second early waits for the last minute's first messages to stop counting rather than skip the minute; one kicked off in between sends nothing. |
+| 100 an hour | One or two a run, about 1.7 a minute, never more than 100 in any hour. |
+| 5 a second | One every 200 ms for the 20 seconds of the run: 100 a run, so about 100 a minute rather than 300. |
+
+The record of what was sent is the `mailhouse_queue_pace` option (not
+autoloaded): counts per second (per minute for an hourly speed) over the last
+window, when the next message is due, and the average time a message took to
+send. It is written at the end of a run that sent something, never by an idle
+one, and every ten seconds during a run when the speed is per hour — a run
+that dies part-way would otherwise take a count still in force with it. Per
+second and per minute the window is shorter than the two-minute transient, so
+what a dead run sent has stopped counting before another run can start.
+Counts are kept as if each message went at the end of its second (or minute),
+so a count lasts slightly longer than it has to, never less.
+
+The settings page says what the speed comes to a minute, an hour and a day
+(`Mailhouse_Pace::reach()`), and says so when the site cannot reach it: per
+second because of the 20 seconds a minute, and at any speed when the measured
+time per message × the speed does not fit in 20 seconds a minute.
 
 ## Updates
 
@@ -836,6 +889,7 @@ php tests/test-security.php  # email links need a POST, signed form time, CAPTCH
                              # password guard, log redaction, credential scrubbing, erasure
 php tests/test-central*.php  # the Mailhouse Central connection, one script per area
 php tests/test-tables.php    # converting the tables to InnoDB; changes them and puts them back
+php tests/test-pace.php      # the sending speed: per second, minute and hour, on a test clock
 ```
 
 `tests/helpers/webhook-signing.php` signs test callbacks the way Mailgun,
