@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.11.0
+Stable tag: 1.12.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -126,7 +126,7 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= Unreleased =
+= 1.12.0 (2026-12-29) =
 Resend a sent email. Schema change: 1.12.0 (adds `send_round` to the queue and
 widens its unique key; the upgrade runs by itself).
 
