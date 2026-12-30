@@ -4,7 +4,7 @@ Tags: smtp, newsletter, email log, mailing list, email
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.13.0
+Stable tag: 1.14.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -126,7 +126,7 @@ Advanced before uninstalling.
 
 == Changelog ==
 
-= Unreleased =
+= 1.14.0 (2026-12-30) =
 Schema 1.14.0: a new table, mailhouse_list_recipients; the queue gains guest_id, and its unique key becomes (campaign, subscriber, list recipient, round).
 
 * Added: campaigns to Mailhouse Central's Central lists (campaigns.central_lists.v1).
