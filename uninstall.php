@@ -47,6 +47,8 @@ delete_option( 'mailhouse_installed' );
 delete_option( 'mailhouse_key' );
 delete_option( 'mailhouse_webhook_key' );
 delete_option( 'mailhouse_webhook_refused' );
+delete_option( 'mailhouse_mailchannels_keys' );
+delete_option( 'mailhouse_ses_subscriptions' );
 delete_option( 'mailhouse_log_redact_after' );
 delete_option( 'mailhouse_new_post_seeded' );
 delete_option( 'mailhouse_install_lock' );

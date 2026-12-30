@@ -266,6 +266,12 @@ for your transport and paste it into the provider:
 | Brevo | Transactional → Settings → Webhooks | Hard bounce, Soft bounce, Blocked, Marked as spam, Unsubscribed, Delivered |
 | Postmark | Servers → your server → Webhooks | Bounce, Spam Complaint, Subscription Change, Delivery |
 | Resend | Webhooks → Add | `email.bounced`, `email.complained`, `email.delivered` |
+| Amazon SES | Through an Amazon SNS topic — see *Amazon SES* below | Bounce, Complaint, Delivery |
+| Bird | Webhooks — see *Bird* below | `email.bounced`, `email.out_of_band_bounce`, `email.complained`, `email.delivered`, `email.unsubscribed`, `email.list_unsubscribed`, `email.rejected` |
+| SparkPost (accounts not yet moved to Bird) | Configuration → Webhooks | Bounce, Out-of-band, Spam Complaint, List Unsubscribe, Link Unsubscribe, Delivery |
+| MailChannels | dash.mailchannels.com → Webhooks → Create Webhook | All of them (MailChannels sends every event) |
+| Mailjet | Account settings → Event Tracking (Event API) | Sent, Bounce, Blocked, Spam, Unsub |
+| Mailchimp Transactional (Mandrill) | Settings → Webhooks → Add a webhook | Message Is Bounced, Message Is Soft-Bounced, Message Is Rejected, Message Is Marked As Spam, Message Recipient Unsubscribes, Message Is Delivered; optionally Rejection Denylist Changes |
 
 Send the delivered event too if the provider offers it. It is what clears a
 soft-bounce count, so a mailbox that was briefly full does not creep towards
@@ -275,20 +281,146 @@ If campaigns go out through their own transport, you will see **two**
 endpoints. Set both up: a bounce reported to one provider says nothing about
 the other, and the newsletter stream is the one bounces matter most on.
 
-The other transports — SES, Mailjet, SparkPost, SMTP2GO, Elastic Email,
-MailerSend, ZeptoMail, Mailchimp Transactional — can report bounces too, but
-Mailhouse does not parse their callback formats yet. SMTP and PHP mail have no
-callbacks at all; that is one of the better arguments for using a mail API.
+**Sending by SMTP through one of these providers** counts too. When the SMTP
+host is Amazon SES (`email-smtp.<region>.amazonaws.com`), Bird
+(`eu1.smtp.bird.com`, `us1.smtp.bird.com`), SparkPost
+(`smtp.sparkpostmail.com`, `smtp.eu.sparkpostmail.com`), MailChannels
+(`smtp.mailchannels.net`), Mailjet (`in-v3.mailjet.com`) or Mandrill
+(`smtp.mandrillapp.com`), the settings page shows that provider's endpoint and
+key fields just as for its own transport. Whether the provider reports on mail
+it received by SMTP is its choice:
 
-**Then set the signing key — for Mailgun, Resend and SendGrid it is
-required.** Those three sign what they send, and the fields are right below
-the endpoint:
+| Provider | Reports SMTP mail? |
+|---|---|
+| Amazon SES | Yes, through the identity's notifications (or a default configuration set on the identity). Mailhouse does not add SES's configuration-set header to SMTP mail. |
+| Bird | Yes — Bird treats SMTP mail exactly like API mail. |
+| SparkPost | Yes. |
+| MailChannels | **No.** MailChannels says "Messages sent via SMTP do not produce webhooks": its webhooks cover only its Email API. The settings page and the status report say so. |
+| Mailjet, Mandrill | Their documentation does not say. Send yourself a test and check it shows in the log. |
+
+The rest — SMTP2GO, Elastic Email, MailerSend, ZeptoMail — can report bounces
+too, but Mailhouse does not parse their callback formats yet. PHP mail, and an
+SMTP server that is none of the above, have no callbacks at all; that is one of
+the better arguments for using a mail API.
+
+**Then set the signing key — for Mailgun, Resend, SendGrid, Bird and Mandrill
+it is required, and for Amazon SES the SNS topic.** Those sign what they send,
+and the fields are right below the endpoint:
 
 | Provider | Field | Where to find it |
 |---|---|---|
 | Mailgun | Mailgun webhook signing key | Sending → Webhooks, "HTTP webhook signing key" |
 | Resend | Resend signing secret | Webhooks → your webhook, the `whsec_…` value |
 | SendGrid | SendGrid verification key | Settings → Mail Settings → Event Webhook: turn on **Signed Event Webhook**, then copy the public key it shows |
+| Bird | Bird signing secret | The `whsec_…` value Bird shows once, when the webhook is created |
+| Mailchimp Transactional | Mailchimp Transactional webhook key | Settings → Webhooks, beside the webhook once added |
+| Amazon SES | Amazon SES: SNS topic ARN | Amazon SNS → Topics, the topic's ARN |
+| MailChannels | MailChannels account ID (optional) | Your account ID (customer handle). Nothing is required: MailChannels signs with its own published key, which Mailhouse fetches and checks. |
+
+Mailjet and SparkPost cannot sign their callbacks, and work on the URL secret
+alone, like Brevo and Postmark.
+
+#### Step by step: Amazon SES
+
+SES does not call a URL itself: it publishes to an Amazon SNS topic, and the
+topic calls Mailhouse. Amazon signs every message, which Mailhouse checks
+against Amazon's certificate — but any AWS account can have its own topic
+signed, so Mailhouse also needs to be told which topic is yours. Do it in this
+order:
+
+1. **Amazon SNS → Topics → Create topic.** Type **Standard** (SES does not
+   publish to FIFO topics). Give it a name, create it, and copy its **ARN**
+   (`arn:aws:sns:<region>:<account>:<name>`).
+2. In Mailhouse, **Settings → Log & alerts → Amazon SES: SNS topic ARN**: paste
+   the ARN and save. (Several topics can be given, separated by commas — one
+   per region, say.)
+3. **Amazon SNS → Subscriptions → Create subscription.** Topic: the one above.
+   Protocol: **HTTPS**. Endpoint: the Amazon SES address from Mailhouse's
+   settings. Leave **Enable raw message delivery** off — without SNS's
+   envelope there is no signature, and Mailhouse refuses the report.
+4. SNS sends a confirmation to the address. Mailhouse checks its signature and
+   topic, and confirms it by itself. Within a minute the subscription's status
+   in SNS reads **Confirmed**. (If it says *Pending confirmation*, the ARN in
+   step 2 does not match the topic, or the site could not reach
+   `sns.<region>.amazonaws.com`.)
+5. Point SES at the topic, one of two ways:
+   - **For the identity** (works for API and SMTP mail alike): SES → Identities
+     → your domain or address → **Notifications** → Feedback notifications →
+     Edit: choose the topic for **Bounce**, **Complaint** and **Delivery**.
+   - **Through a configuration set** (API mail; or SMTP mail when it is the
+     identity's default configuration set): SES → Configuration sets → yours →
+     Event destinations → Add destination: event types **Hard bounces**,
+     **Complaints**, **Deliveries** (and **Soft bounces** if you want them
+     counted), destination **Amazon SNS**, the topic. Put the configuration
+     set's name in Mailhouse's SES transport settings.
+
+#### Step by step: Bird
+
+1. In Bird, add a webhook for the email channel (Bird's guide: *Webhooks*),
+   with the Bird address from Mailhouse's settings as its URL, subscribed to
+   `email.bounced`, `email.out_of_band_bounce`, `email.complained`,
+   `email.delivered`, `email.unsubscribed`, `email.list_unsubscribed` and
+   `email.rejected`.
+2. Bird shows the signing secret (`whsec_…`) **once**. Copy it into
+   **Bird signing secret** in Mailhouse and save. Until it is set, Bird's
+   reports are refused.
+3. Use Bird's test button: the webhook log should show a 200.
+
+Bird sends mail through its API or SMTP (`eu1.smtp.bird.com` /
+`us1.smtp.bird.com`, user `bird`, your API key as the password); both report
+the same way. Mailhouse has no Bird API transport: use SMTP.
+
+#### Step by step: SparkPost (before Bird)
+
+For a SparkPost account that still sends through SparkPost (Mailhouse's
+SparkPost transport, or `smtp.sparkpostmail.com`). Once the account has moved
+to Bird, set up Bird above instead — Bird's events are a different format,
+signed, at a different address. During a move, keep both until SparkPost's
+last events are in.
+
+1. SparkPost → **Configuration → Webhooks → New webhook**. Target URL: the
+   SparkPost address from Mailhouse's settings. Authentication: none (the URL
+   carries Mailhouse's key).
+2. Events: Bounce, Out-of-band, Spam Complaint, List Unsubscribe, Link
+   Unsubscribe, Delivery. SparkPost tests the URL when you save; it must
+   answer 200, which it does.
+
+#### Step by step: MailChannels
+
+1. MailChannels → **Webhooks → Create Webhook** (or `POST
+   /tx/v1/webhook?endpoint=…` with your API key), with the MailChannels address
+   from Mailhouse's settings. An account has one webhook.
+2. Optionally put your account ID into **MailChannels account ID**, so a
+   report for any other MailChannels account is ignored.
+3. Use **Validate** (or `POST /tx/v1/webhook/validate`): it should pass.
+
+Only mail sent through MailChannels' Email API is reported. Mail relayed
+through `smtp.mailchannels.net` produces no webhooks at all, and Mailhouse
+has no MailChannels API transport, so on a site sending by SMTP the endpoint
+will stay silent. The settings page and the status report say so.
+
+#### Step by step: Mailjet
+
+1. Mailjet → **Account settings → Event Tracking** (Event API).
+2. Put the Mailjet address from Mailhouse's settings against **Sent**,
+   **Bounce**, **Blocked**, **Spam** and **Unsub**. Mailjet asks for **Group
+   events** to be on for Sent events; Mailhouse reads grouped and single
+   events alike.
+3. Mailjet cannot sign. The secret in the URL is the only check, so keep the
+   URL to yourself.
+
+#### Step by step: Mailchimp Transactional (Mandrill)
+
+1. Mandrill → **Settings → Webhooks → Add a webhook**. Post To URL: the
+   Mailchimp Transactional address from Mailhouse's settings, exactly as shown.
+   Mandrill signs that exact text, so do not change it (http/https, the order
+   of the query string).
+2. Tick: Message Is Bounced, Message Is Soft-Bounced, Message Is Rejected,
+   Message Is Marked As Spam, Message Recipient Unsubscribes, Message Is
+   Delivered. Rejection Denylist Changes may be ticked too.
+3. Save, then copy the webhook's **key** from the list into **Mailchimp
+   Transactional webhook key** in Mailhouse. Until it is set, Mandrill's
+   reports are refused.
 
 Since 1.7.1 Mailhouse refuses their callbacks until the key is set. Without a
 signature the only thing protecting the endpoint is the secret in the URL, and
@@ -298,8 +430,8 @@ key for the transport in use is missing. Once that provider's reports are
 actually being turned away, a red notice on every admin screen names it, and
 with failure alerts on the alert address is emailed (at most once a day).
 **Settings → Tools → Status** says "NOT ready" for it either way. Until the key is set, bounced addresses simply
-stay on the list. Brevo and Postmark have no signing scheme and work on the
-URL secret alone, as before.
+stay on the list. Brevo, Postmark, Mailjet and SparkPost have no signing scheme
+and work on the URL secret alone.
 
 If a URL ever leaks, **Replace the key**. Every endpoint already saved in a
 provider dashboard stops working until you paste the new one in, so do it in
@@ -314,6 +446,8 @@ that order.
 | Spam complaint | **Unsubscribed** immediately, whatever their status was. Non-negotiable: continuing after a complaint is what gets a domain blocked outright. |
 | Unsubscribed at the provider | **Unsubscribed** here too. |
 | Opens, clicks, deferrals | Ignored. Deferrals are temporary and the provider is still retrying; opens and clicks are tracked here already, if you turned that on. |
+| A block — the sender, the content or a policy refused, not the address | Ignored, so a spam filter or a refused relay never retires anybody. SES: message too large, content or attachment rejected, auto-replies. Bird and SparkPost: block, admin and undetermined bounce classes. Mailjet: greylisted, relay/access denied, content, spam and system errors. MailChannels and Mandrill: a bounce whose status (5.7.x) or wording is about policy, spam or a block. |
+| The provider refused to send to an address on its own suppression list | By the reason it gives. A past hard bounce (SES `Suppressed`, Mailjet `preblocked`, Mandrill reject `hard-bounce`) → **Bounced**. A past complaint (Mailjet `spam reporter`, Mandrill `spam`) → **Unsubscribed**. An unsubscribe (SES `UnsubscribedRecipient`, Mailjet `blacklisted`, Mandrill `unsub`) → **Unsubscribed**. Where the provider gives no reason (SES account or tenant list, Bird `recipient_suppressed`) it counts as a soft bounce, so an address refused every time is retired at the limit. A Mandrill soft-bounce entry (it lasts a day) or one added by hand changes nothing. |
 
 All of it appears in the email log with the provider's own wording, so "why did
 this person stop receiving the newsletter" has an answer you can read. Bounced
@@ -604,6 +738,8 @@ has not appeared.
 | Two plugins fighting over delivery | The admin warns you by name. Deactivate one. |
 | Somebody stopped receiving the newsletter | Subscribers: are they Bounced? The log says why. |
 | Bounces are not being recorded | Open the endpoint URL in a browser. It should answer `{"ok":true}`; anything else means the key is wrong. |
+| Amazon SES subscription stays *Pending confirmation* | The topic ARN in Mailhouse must be the subscription's topic, saved before the subscription was created. Fix it, then use **Request confirmation** on the subscription in SNS. |
+| A signing provider's reports are refused | **Settings → Tools → Status** names it. Set its key (or, for SES, the topic ARN); for Mandrill, the URL in Mandrill must be exactly the one shown. |
 | No update is showing for a version you know exists | Settings → Tools → Status, the Updates row. It says whether the last check failed, or whether the release has no signature yet. |
 | "Mailhouse 1.x was not installed: …" | The update was refused because its signature did not hold, and the reason follows. Nothing was changed. Settings → Tools → Status keeps the reason until a newer version installs. Do not install that zip by hand; tell whoever publishes the plugin. |
 

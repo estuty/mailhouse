@@ -178,7 +178,7 @@ class Mailhouse_Central_Delivery {
 	 * @return bool
 	 */
 	public static function reports() {
-		return in_array( self::transport(), self::callers(), true );
+		return in_array( Mailhouse_Webhooks::reporter_for( self::transport() ), self::callers(), true );
 	}
 
 	/**
@@ -191,22 +191,25 @@ class Mailhouse_Central_Delivery {
 	 * to avoid the signature this site's own provider's calls must carry,
 	 * says nothing about a message of the centre's.
 	 *
-	 * Where they leave through a mail server (or PHP's own mail), the
-	 * server may be any provider's relay, and nothing here knows whose. Then
-	 * whichever provider calls is believed, as before.
+	 * Where they leave through a mail server known to be a provider's (its
+	 * SMTP host is), that provider is the one. Through any other server (or
+	 * PHP's own mail), the server may be any provider's relay, and nothing
+	 * here knows whose. Then whichever provider calls is believed, as before.
 	 *
 	 * @param string $provider The provider whose call this is.
 	 * @return bool
 	 */
 	public static function may_speak( $provider ) {
-		$provider  = (string) $provider;
-		$transport = self::transport();
+		$provider = (string) $provider;
+		// The provider behind the transport: its own, or the one whose SMTP
+		// server it is, where that is known (1.13.0).
+		$reporter = Mailhouse_Webhooks::reporter_for( self::transport() );
 
 		if ( '' === $provider ) {
 			return false;
 		}
 
-		return ! array_key_exists( $transport, Mailhouse_Webhooks::providers() ) || $provider === $transport;
+		return '' === $reporter || $provider === $reporter;
 	}
 
 	// ---- writing down what was said of a message -------------------------------------------
@@ -341,7 +344,7 @@ class Mailhouse_Central_Delivery {
 	public static function summary() {
 		$names   = Mailhouse_Webhooks::providers();
 		$heard   = self::heard_from();
-		$via     = self::transport();
+		$via     = Mailhouse_Webhooks::reporter_for( self::transport() );
 		$label   = isset( $names[ $via ] ) ? $names[ $via ] : '';
 		$callers = self::callers();
 
