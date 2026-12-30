@@ -101,6 +101,8 @@ class Mailhouse_Central_Commands {
 		'campaign.cancel',
 		'campaign.resolve',
 		'campaign.test',
+		'campaign.prepare_list',
+		'campaign.withdraw',
 	);
 
 	/**
@@ -455,6 +457,10 @@ class Mailhouse_Central_Commands {
 				return Mailhouse_Central_Campaigns::resolve( $payload );
 			case 'campaign.test':
 				return Mailhouse_Central_Campaigns::test( $payload );
+			case 'campaign.prepare_list':
+				return Mailhouse_Central_Lists::prepare_list( $payload );
+			case 'campaign.withdraw':
+				return Mailhouse_Central_Lists::withdraw( $payload );
 		}
 
 		return self::refuse( 'unsupported' );

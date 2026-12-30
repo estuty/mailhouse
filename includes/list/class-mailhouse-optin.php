@@ -60,6 +60,11 @@ class Mailhouse_Optin {
 	 * @return string
 	 */
 	public static function confirm_url( $subscriber ) {
+		// Somebody on a Central list has nothing to confirm here.
+		if ( isset( $subscriber->central_unsubscribe_url ) ) {
+			return '';
+		}
+
 		return self::url( 'confirm', $subscriber->confirm_key );
 	}
 
@@ -70,6 +75,13 @@ class Mailhouse_Optin {
 	 * @return string
 	 */
 	public static function unsubscribe_url( $subscriber ) {
+		// Somebody on a Central list, whom this site does not hold, leaves
+		// the list by the centre's link: this site has no key for them
+		// (Mailhouse_Central_Lists, since 1.14.0).
+		if ( isset( $subscriber->central_unsubscribe_url ) ) {
+			return (string) $subscriber->central_unsubscribe_url;
+		}
+
 		return self::url( 'unsubscribe', $subscriber->manage_key );
 	}
 
@@ -80,6 +92,11 @@ class Mailhouse_Optin {
 	 * @return string
 	 */
 	public static function preferences_url( $subscriber ) {
+		// Nor have they preferences here: the same link serves.
+		if ( isset( $subscriber->central_unsubscribe_url ) ) {
+			return (string) $subscriber->central_unsubscribe_url;
+		}
+
 		return self::url( 'preferences', $subscriber->manage_key );
 	}
 

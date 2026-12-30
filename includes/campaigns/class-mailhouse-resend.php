@@ -154,7 +154,9 @@ class Mailhouse_Resend {
 			$queue = Mailhouse_Queue::table();
 			$keys  = array_map( 'strval', (array) $wpdb->get_col( "SHOW INDEX FROM {$queue}", 2 ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
 
-			self::$rounds = in_array( 'campaign_subscriber_round', $keys, true ) && ! in_array( 'campaign_subscriber', $keys, true );
+			// The key of 1.12.0, or the one that took its place in 1.14.0,
+			// which says the same of every row of this site's own.
+			self::$rounds = ( in_array( 'campaign_subscriber_round', $keys, true ) || in_array( 'campaign_subscriber_guest_round', $keys, true ) ) && ! in_array( 'campaign_subscriber', $keys, true );
 		}
 
 		return self::$rounds;

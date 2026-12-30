@@ -222,7 +222,7 @@ update_option( 'start_of_week', 1 );
 // ---------------------------------------------------------------------------
 echo "== Schema ==\n";
 
-check( 'the schema version is 1.12.0', '1.12.0' === Mailhouse_Install::DB_VERSION && '1.12.0' === get_option( Mailhouse_Install::DB_OPTION ) );
+check( 'the schema version is 1.14.0', '1.14.0' === Mailhouse_Install::DB_VERSION && '1.14.0' === get_option( Mailhouse_Install::DB_OPTION ) );
 
 $mhd_columns = static function ( $table ) use ( $wpdb ) {
 	return $wpdb->get_col( "SHOW COLUMNS FROM {$table}" ); // phpcs:ignore
@@ -249,7 +249,7 @@ check( 'queue: (campaign_id, sent_at) index', isset( $mhd_qi['campaign_sent'] ) 
 check( 'queue: (sent_at, opened_at, clicked_at) index covers the open and click rates', isset( $mhd_qi['sent_at'] ) && array( 'sent_at', 'opened_at', 'clicked_at' ) === $mhd_qi['sent_at'] );
 check( 'queue: opened_at, clicked_at and bounced_at indexes', isset( $mhd_qi['opened_at'], $mhd_qi['clicked_at'], $mhd_qi['bounced_at'] ) );
 check( 'subscribers: confirmed_at, unsubscribed_at and bounced_at indexes', isset( $mhd_si['confirmed_at'], $mhd_si['unsubscribed_at'], $mhd_si['bounced_at'] ) );
-check( 'the indexes that were there are still there', isset( $mhd_qi['campaign_subscriber_round'], $mhd_qi['status_scheduled'], $mhd_qi['provider_message'], $mhd_si['created_at'], $mhd_si['email'] ) );
+check( 'the indexes that were there are still there', isset( $mhd_qi['campaign_subscriber_guest_round'], $mhd_qi['status_scheduled'], $mhd_qi['provider_message'], $mhd_si['created_at'], $mhd_si['email'] ) );
 
 // An upgrade from 1.7.1 dates the addresses already retired.
 $mhd_old = mhd_subscriber(
@@ -264,7 +264,7 @@ $mhd_live = mhd_subscriber( 'notretired', array( 'updated_at' => '2020-02-03 03:
 update_option( Mailhouse_Install::DB_OPTION, '1.7.1' );
 Mailhouse_Install::install();
 
-check( 'upgrading from 1.7.1 records the new schema version', '1.12.0' === get_option( Mailhouse_Install::DB_OPTION ) );
+check( 'upgrading from 1.7.1 records the new schema version', '1.14.0' === get_option( Mailhouse_Install::DB_OPTION ) );
 check( 'and dates a retired address by when its row last changed', '2020-02-02 02:02:02' === Mailhouse_Subscribers::get( $mhd_old )->bounced_at );
 check( 'and leaves everybody else undated', null === Mailhouse_Subscribers::get( $mhd_live )->bounced_at );
 

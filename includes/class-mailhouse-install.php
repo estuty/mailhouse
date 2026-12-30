@@ -15,7 +15,7 @@ class Mailhouse_Install {
 	/**
 	 * Schema version. Bumped whenever a CREATE TABLE below changes.
 	 */
-	const DB_VERSION = '1.12.0';
+	const DB_VERSION = '1.14.0';
 
 	/**
 	 * Option holding the installed schema version.
@@ -25,7 +25,7 @@ class Mailhouse_Install {
 	/**
 	 * Every table the plugin has, by short name, in the order created.
 	 */
-	const TABLES = array( 'subscribers', 'tags', 'subscriber_tags', 'queue', 'log', 'outbox', 'inbox', 'remote_campaigns' );
+	const TABLES = array( 'subscribers', 'tags', 'subscriber_tags', 'queue', 'log', 'outbox', 'inbox', 'remote_campaigns', 'list_recipients' );
 
 	/**
 	 * The name of one of the plugin's tables.
@@ -172,7 +172,10 @@ class Mailhouse_Install {
 		// queue entry and stays on afterwards as the send record, which is
 		// what the open and click columns hang off. send_round is 0 for the
 		// first send, and counts up each time an email is sent again to
-		// everybody on its list (Mailhouse_Resend).
+		// everybody on its list (Mailhouse_Resend). guest_id is 0 for every
+		// subscriber of this site; for somebody on a Central list, whom this
+		// site does not hold, it is their row of list_recipients (since
+		// 1.14.0), and subscriber_id is 0.
 		$queue = self::table( 'queue' );
 		dbDelta(
 			"CREATE TABLE {$queue} (
@@ -203,8 +206,9 @@ class Mailhouse_Install {
 				complained_at datetime DEFAULT NULL,
 				unsubscribed_at datetime DEFAULT NULL,
 				send_round smallint(5) unsigned NOT NULL DEFAULT 0,
+				guest_id bigint(20) unsigned NOT NULL DEFAULT 0,
 				PRIMARY KEY  (id),
-				UNIQUE KEY campaign_subscriber_round (campaign_id,subscriber_id,send_round),
+				UNIQUE KEY campaign_subscriber_guest_round (campaign_id,subscriber_id,guest_id,send_round),
 				UNIQUE KEY remote_job (remote_job_id),
 				KEY status_scheduled (status,scheduled_at),
 				KEY campaign_status (campaign_id,status),
@@ -318,12 +322,42 @@ class Mailhouse_Install {
 				started_at datetime DEFAULT NULL,
 				hold varchar(10) NOT NULL DEFAULT '',
 				unknown_reported tinyint(1) NOT NULL DEFAULT 0,
+				kind varchar(10) NOT NULL DEFAULT 'site',
+				list_name varchar(191) NOT NULL DEFAULT '',
+				fetch_job varchar(36) NOT NULL DEFAULT '',
+				forgotten tinyint(1) NOT NULL DEFAULT 0,
 				created_at datetime NOT NULL,
 				updated_at datetime NOT NULL,
 				PRIMARY KEY  (id),
 				UNIQUE KEY execution_id (execution_id),
 				KEY post_id (post_id),
 				KEY state (state)
+			) {$collate};"
+		);
+
+		// The people on a Central list a campaign from the centre is sent to
+		// (since 1.14.0): people this site does not hold, and never adds to
+		// its own list. Each is kept only while the campaign is sent and its
+		// outcomes are told to the centre: then the address, the names and
+		// the link go, and only the job id stays, in the queue
+		// (Mailhouse_Central_Campaigns::forget_list()). Empty on a site that
+		// does not send for Central lists.
+		$guests = self::table( 'list_recipients' );
+		dbDelta(
+			"CREATE TABLE {$guests} (
+				id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+				remote_id bigint(20) unsigned NOT NULL DEFAULT 0,
+				job_id char(36) NOT NULL,
+				email varchar(191) NOT NULL DEFAULT '',
+				first_name varchar(100) NOT NULL DEFAULT '',
+				last_name varchar(100) NOT NULL DEFAULT '',
+				fields text DEFAULT NULL,
+				unsubscribe_url text DEFAULT NULL,
+				withdrawn tinyint(1) NOT NULL DEFAULT 0,
+				created_at datetime NOT NULL,
+				PRIMARY KEY  (id),
+				UNIQUE KEY job_id (job_id),
+				KEY remote_id (remote_id)
 			) {$collate};"
 		);
 
@@ -355,6 +389,11 @@ class Mailhouse_Install {
 		// offer it.
 		self::drop_old_queue_key();
 
+		// Since 1.14.0 the key also says which of a Central list's people a
+		// row is for. dbDelta has added the wider key and never drops one:
+		// the narrower one goes here, once the wider is there.
+		self::drop_round_key();
+
 		update_option( self::DB_OPTION, self::DB_VERSION );
 	}
 
@@ -378,7 +417,8 @@ class Mailhouse_Install {
 			return true;
 		}
 
-		if ( ! in_array( 'campaign_subscriber_round', $keys, true ) ) {
+		// The wider key of 1.12.0, or the one of 1.14.0 that took its place.
+		if ( ! in_array( 'campaign_subscriber_round', $keys, true ) && ! in_array( 'campaign_subscriber_guest_round', $keys, true ) ) {
 			return false;
 		}
 
@@ -388,6 +428,37 @@ class Mailhouse_Install {
 		// phpcs:enable
 
 		return ! in_array( 'campaign_subscriber', $keys, true );
+	}
+
+	/**
+	 * Drop the queue's key of 1.12.0, campaign_subscriber_round, once the
+	 * key of 1.14.0, campaign_subscriber_guest_round, is in its place. Until
+	 * then a second person from a Central list in one campaign would be
+	 * refused as a repeat of the first (both have no subscriber id), and
+	 * this site does not say it can send to Central lists
+	 * (Mailhouse_Central_Campaigns::lists_ready()).
+	 *
+	 * @return bool Whether the queue is as 1.14.0 has it.
+	 */
+	public static function drop_round_key() {
+		global $wpdb;
+
+		$queue = self::table( 'queue' );
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery
+		$keys = array_map( 'strval', (array) $wpdb->get_col( "SHOW INDEX FROM {$queue}", 2 ) );
+
+		if ( ! in_array( 'campaign_subscriber_guest_round', $keys, true ) ) {
+			return false;
+		}
+
+		if ( in_array( 'campaign_subscriber_round', $keys, true ) ) {
+			$wpdb->query( "ALTER TABLE {$queue} DROP INDEX campaign_subscriber_round" );
+			$keys = array_map( 'strval', (array) $wpdb->get_col( "SHOW INDEX FROM {$queue}", 2 ) );
+		}
+		// phpcs:enable
+
+		return ! in_array( 'campaign_subscriber_round', $keys, true ) && ! in_array( 'campaign_subscriber', $keys, true );
 	}
 
 	/**
@@ -438,7 +509,7 @@ class Mailhouse_Install {
 	public static function drop_tables() {
 		global $wpdb;
 
-		foreach ( array( 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' ) as $name ) {
+		foreach ( array( 'list_recipients', 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' ) as $name ) {
 			$table = self::table( $name );
 
 			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery

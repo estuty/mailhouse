@@ -126,6 +126,25 @@ Advanced before uninstalling.
 
 == Changelog ==
 
+= Unreleased =
+Schema 1.14.0: a new table, mailhouse_list_recipients; the queue gains guest_id, and its unique key becomes (campaign, subscriber, list recipient, round).
+
+* Added: campaigns to Mailhouse Central's Central lists (campaigns.central_lists.v1).
+  The centre can send a campaign through this site to people on one of its
+  lists who are not this site's subscribers. They are never added to this
+  site's list and get nothing else from it; their unsubscribe link and the
+  one-click List-Unsubscribe header are the centre's, so leaving takes them
+  off the list whichever website sent it. Anybody this site holds as
+  unsubscribed or bounced is not written to. What the site is given about
+  them is deleted once the campaign is over and reported. The centre can
+  withdraw a message before it goes (campaign.withdraw).
+* Added: Settings, Central, "Campaigns to Central lists": allowed unless the
+  administrator refuses (or MAILHOUSE_CENTRAL_NO_LISTS in wp-config.php, or
+  the mailhouse_central_lists_allowed filter). Refusing calls off any such
+  campaign not yet finished.
+* Changed: the site keeps the address the centre gives for itself when it
+  registers, to recognise the centre's own links.
+
 = 1.13.0 (2026-12-30) =
 No schema change.
 
