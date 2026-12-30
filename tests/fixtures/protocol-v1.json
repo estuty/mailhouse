@@ -1232,6 +1232,69 @@
         ],
         "hash": "5d7136e5c84b549a24d4865c28d69dbca4b92f99bc7c595b4cad9ac635ffd730"
       }
+    ],
+    "list_recipients": [
+      {
+        "name": "nobody",
+        "recipients": [],
+        "hash": "64972701d250344b294640f04b0a3f1af91907ad30094385f4384b7bd118bdd4"
+      },
+      {
+        "name": "one person",
+        "recipients": [
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+            "email": "ada@example.test"
+          }
+        ],
+        "hash": "9981e3d147eadce9c15193d46a322f5918b7949abe467b897065871a5c8e7b56"
+      },
+      {
+        "name": "several, in the order of their job ids",
+        "recipients": [
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+            "email": "bea@example.test"
+          },
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-00000000000a",
+            "email": "cy@example.test"
+          },
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-000000000fa0",
+            "email": "zoë@exämple.test"
+          }
+        ],
+        "hash": "c25336aa40b69b502637c153c44297c8a0cffdec97c1ba5d34ba4ca583fdb392"
+      },
+      {
+        "name": "an address in capitals is hashed in small letters",
+        "recipients": [
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+            "email": "ADA@Example.TEST"
+          }
+        ],
+        "hash": "9981e3d147eadce9c15193d46a322f5918b7949abe467b897065871a5c8e7b56"
+      },
+      {
+        "name": "the same people with two addresses exchanged",
+        "recipients": [
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+            "email": "cy@example.test"
+          },
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-00000000000a",
+            "email": "bea@example.test"
+          },
+          {
+            "job_id": "0193a1b2-c3d4-7e5f-8a9b-000000000fa0",
+            "email": "zoë@exämple.test"
+          }
+        ],
+        "hash": "618faffd49c24971c34c05111af7c84df813b67e10809776a20df1c7f705d62b"
+      }
     ]
   },
   "tampered_commands": [

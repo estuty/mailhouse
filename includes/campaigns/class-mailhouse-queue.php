@@ -572,7 +572,29 @@ class Mailhouse_Queue {
 			return false;
 		}
 
-		$subscriber = Mailhouse_Subscribers::get( (int) $row->subscriber_id );
+		// Somebody on a Central list, whom this site does not hold (1.14.0).
+		// Looked at again now: withdrawn by the centre, or held here as
+		// unsubscribed or bounced, they are not written to.
+		$guest = $remote && ! empty( $row->guest_id );
+
+		if ( $guest ) {
+			$subscriber = Mailhouse_Central_Lists::recipient( $row );
+
+			if ( is_array( $subscriber ) ) {
+				self::settle(
+					$row,
+					array(
+						'status'      => 'skipped',
+						'error'       => (string) $subscriber[0],
+						'error_class' => $subscriber[1],
+					)
+				);
+
+				return false;
+			}
+		} else {
+			$subscriber = Mailhouse_Subscribers::get( (int) $row->subscriber_id );
+		}
 
 		// Somebody who unsubscribed after the campaign was queued must not get
 		// it. This is the check that makes that true.
@@ -657,7 +679,11 @@ class Mailhouse_Queue {
 				)
 			);
 
-			Mailhouse_Subscribers::update( (int) $subscriber->id, array( 'sent' => (int) $subscriber->sent + 1 ) );
+			// Counted against a subscriber of this site's; somebody on a
+			// Central list is not one.
+			if ( ! $guest ) {
+				Mailhouse_Subscribers::update( (int) $subscriber->id, array( 'sent' => (int) $subscriber->sent + 1 ) );
+			}
 
 			return true;
 		}

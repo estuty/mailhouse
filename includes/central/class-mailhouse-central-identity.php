@@ -80,6 +80,10 @@ class Mailhouse_Central_Identity {
 		return array(
 			'status'            => '',
 			'central_url'       => '',
+			// Where the centre says it is to everybody else, which is where
+			// the links in its messages lead. Usually the address above; on a
+			// test rig, not (since 1.14.0). Empty for a site registered before.
+			'public_origin'     => '',
 			'website_id'        => '',
 			'key_id'            => '',
 			'public_key'        => '',
@@ -501,6 +505,7 @@ class Mailhouse_Central_Identity {
 				array(
 					'status'         => 'connected',
 					'central_url'    => $central,
+					'public_origin'  => $accepted['public_origin'],
 					'website_id'     => $accepted['website_id'],
 					'key_id'         => $key['key_id'],
 					'public_key'     => $key['public'],
@@ -568,8 +573,18 @@ class Mailhouse_Central_Identity {
 		// from a centre older than synchronisation, which has none.
 		$sync = isset( $body['sync'] ) && is_array( $body['sync'] ) ? $body['sync'] : array();
 
+		// The centre's own address, as it gave it for its endpoints: scheme,
+		// host and port, and nothing else. Anything else is not kept.
+		$origin = '';
+		$base   = isset( $body['endpoints']['base'] ) && is_string( $body['endpoints']['base'] ) ? wp_parse_url( $body['endpoints']['base'] ) : false;
+
+		if ( is_array( $base ) && ! empty( $base['host'] ) && isset( $base['scheme'] ) && in_array( strtolower( $base['scheme'] ), array( 'https', 'http' ), true ) && empty( $base['user'] ) ) {
+			$origin = strtolower( $base['scheme'] ) . '://' . strtolower( $base['host'] ) . ( isset( $base['port'] ) ? ':' . (int) $base['port'] : '' );
+		}
+
 		return array(
 			'website_id'        => (string) $body['website_id'],
+			'public_origin'     => $origin,
 			'platform_keys'     => $keys,
 			'protocol'          => (int) $body['protocol'],
 			'epoch'             => isset( $sync['epoch'] ) ? max( 1, (int) $sync['epoch'] ) : 1,

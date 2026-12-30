@@ -24,6 +24,8 @@ class Mailhouse_Central_Status {
 	 * carries out what the centre asks of its subscribers and tags.
 	 * `delivery.events.v1`: where this site's provider says what became of
 	 * a message afterwards, this site can say which message.
+	 * `campaigns.central_lists.v1`: this site sends a campaign to people on
+	 * one of the centre's Central lists, whom it does not hold.
 	 *
 	 * @return string[]
 	 */
@@ -48,6 +50,13 @@ class Mailhouse_Central_Status {
 			// Asked to change its key by a command, so only by a site
 			// that takes commands.
 			$capabilities[] = Mailhouse_Central_Commands::KEYS_CAPABILITY;
+
+			// Campaigns to people on the centre's Central lists, whom this
+			// site does not hold: only where its administrator has not
+			// refused them, and its tables are ready (since 1.14.0).
+			if ( Mailhouse_Central_Lists::offered() ) {
+				$capabilities[] = Mailhouse_Central_Lists::CAPABILITY;
+			}
 		}
 
 		return array_values( array_filter( (array) apply_filters( 'mailhouse_central_capabilities', $capabilities ), 'is_string' ) );

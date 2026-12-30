@@ -277,7 +277,7 @@ $keys    = $wpdb->get_results( "SHOW INDEX FROM {$mhr_queue}" ); // phpcs:ignore
 $wide    = array();
 
 foreach ( $keys as $key ) {
-	if ( 'campaign_subscriber_round' === $key->Key_name ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName
+	if ( 'campaign_subscriber_guest_round' === $key->Key_name ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName
 		$wide[ (int) $key->Seq_in_index ] = $key->Column_name; // phpcs:ignore WordPress.NamingConventions.ValidVariableName
 	}
 }
@@ -285,7 +285,8 @@ foreach ( $keys as $key ) {
 ksort( $wide );
 
 check( 'the queue has a send_round column', in_array( 'send_round', $columns, true ) );
-check( 'its unique key is on campaign, subscriber and round', array( 'campaign_id', 'subscriber_id', 'send_round' ) === array_values( $wide ), wp_json_encode( $wide ) );
+check( 'its unique key is on campaign, subscriber, list recipient and round (1.14.0)', array( 'campaign_id', 'subscriber_id', 'guest_id', 'send_round' ) === array_values( $wide ), wp_json_encode( $wide ) );
+check( 'and the key of 1.12.0 on campaign, subscriber and round is gone', ! in_array( 'campaign_subscriber_round', wp_list_pluck( $keys, 'Key_name' ), true ) );
 check( 'and the key on campaign and subscriber alone is gone', ! in_array( 'campaign_subscriber', wp_list_pluck( $keys, 'Key_name' ), true ) );
 check( 'so rounds are supported', Mailhouse_Resend::rounds_supported() );
 check( 'dropping the old key again is harmless', Mailhouse_Install::drop_old_queue_key() );
@@ -298,7 +299,7 @@ check( 'with the old key back, rounds are not supported', ! Mailhouse_Resend::ro
 update_option( Mailhouse_Install::DB_OPTION, '1.8.0' );
 Mailhouse_Install::maybe_install();
 Mailhouse_Resend::flush_key_check();
-check( 'the upgrade from 1.8.0 drops the old key and records 1.12.0', Mailhouse_Resend::rounds_supported() && '1.12.0' === get_option( Mailhouse_Install::DB_OPTION ) );
+check( 'the upgrade from 1.8.0 drops the old key and records 1.14.0', Mailhouse_Resend::rounds_supported() && '1.14.0' === get_option( Mailhouse_Install::DB_OPTION ) );
 
 // ---------------------------------------------------------------------------
 echo "== Who has not got it, and why ==\n";

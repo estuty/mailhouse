@@ -121,6 +121,7 @@ function mht_clean() {
 	$wpdb->query( "DELETE FROM {$t['outbox']} WHERE type = 'mht.test'" );
 	$wpdb->query( "DELETE FROM {$t['inbox']} WHERE type = 'mht.test'" );
 	$wpdb->query( "DELETE FROM {$t['remote_campaigns']} WHERE name = 'mht test'" );
+	$wpdb->query( "DELETE FROM {$t['list_recipients']} WHERE email = 'mht@" . MHT_DOMAIN . "'" );
 	// phpcs:enable
 }
 
@@ -192,8 +193,8 @@ mht_clean();
 // ---------------------------------------------------------------------------
 echo "Which tables\n";
 
-check( 'the plugin knows all eight of its tables, inbox and remote_campaigns among them', array( 'subscribers', 'tags', 'subscriber_tags', 'queue', 'log', 'outbox', 'inbox', 'remote_campaigns' ) === Mailhouse_Install::TABLES );
-check( 'and uninstalling still drops every one of them', array() === array_diff( Mailhouse_Install::TABLES, array( 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' ) ) );
+check( 'the plugin knows all nine of its tables, inbox, remote_campaigns and list_recipients among them', array( 'subscribers', 'tags', 'subscriber_tags', 'queue', 'log', 'outbox', 'inbox', 'remote_campaigns', 'list_recipients' ) === Mailhouse_Install::TABLES );
+check( 'and uninstalling still drops every one of them', array() === array_diff( Mailhouse_Install::TABLES, array( 'list_recipients', 'remote_campaigns', 'inbox', 'outbox', 'log', 'queue', 'subscriber_tags', 'tags', 'subscribers' ) ) );
 
 $status = Mailhouse_Tables::status();
 check( 'each is found under this site’s own table prefix', array_keys( $status ) === Mailhouse_Install::TABLES && $wpdb->prefix . 'mailhouse_remote_campaigns' === $status['remote_campaigns']['table'] );
@@ -264,6 +265,7 @@ $wpdb->query( $wpdb->prepare( "INSERT INTO {$t['log']} (created_at, status, mail
 $wpdb->query( $wpdb->prepare( "INSERT INTO {$t['outbox']} (event_id, type, payload, occurred_at) VALUES (%s, 'mht.test', '{}', %s)", wp_generate_uuid4(), $now ) );
 $wpdb->query( $wpdb->prepare( "INSERT INTO {$t['inbox']} (command_id, type, received_at) VALUES (%s, 'mht.test', %s)", wp_generate_uuid4(), $now ) );
 $wpdb->query( $wpdb->prepare( "INSERT INTO {$t['remote_campaigns']} (execution_id, campaign_id, name, subject, preheader, body_html, body_text, content_hash, recipients_hash, fields, start_at, deadline_at, state, unknown, created_at, updated_at) VALUES (%s, %s, 'mht test', 'S', '', '<p>x</p>', 'x', %s, %s, '[]', %s, %s, 'completed', '[]', %s, %s)", wp_generate_uuid4(), wp_generate_uuid4(), str_repeat( 'a', 64 ), str_repeat( 'b', 64 ), $now, $now, $now, $now ) );
+$wpdb->query( $wpdb->prepare( "INSERT INTO {$t['list_recipients']} (remote_id, job_id, email, created_at) VALUES (0, %s, %s, %s)", wp_generate_uuid4(), 'mht@' . MHT_DOMAIN, $now ) );
 
 // Two tables that are not Mailhouse's, both MyISAM: one whose name even
 // starts like Mailhouse's.
@@ -292,7 +294,7 @@ foreach ( $checks as $item ) {
 }
 
 check( 'the InnoDB check fails and blocks connecting', $engine && false === $engine['ok'] && $engine['blocking'] );
-check( 'it names each table and its engine', $engine && false !== strpos( $engine['detail'], $t['inbox'] . ' (MyISAM)' ) && false !== strpos( $engine['detail'], $t['remote_campaigns'] . ' (MyISAM)' ) && 8 === substr_count( $engine['detail'], '(MyISAM)' ), $engine ? $engine['detail'] : '' );
+check( 'it names each table and its engine', $engine && false !== strpos( $engine['detail'], $t['inbox'] . ' (MyISAM)' ) && false !== strpos( $engine['detail'], $t['remote_campaigns'] . ' (MyISAM)' ) && 9 === substr_count( $engine['detail'], '(MyISAM)' ), $engine ? $engine['detail'] : '' );
 check( 'and no longer sends anybody to phpMyAdmin', $engine && false === stripos( $engine['detail'], 'ALTER TABLE' ) );
 check( 'and offers to fix it', $engine && 'convert' === $engine['fix'] );
 
@@ -312,7 +314,7 @@ $html = mht_render();
 $row  = preg_match( '#<tr><td[^>]*><strong>No</strong></td><td>The plugin’s database tables use InnoDB.*?</tr>#s', $html, $m ) ? $m[0] : '';
 check( 'a Convert tables button sits beside the failing check', '' !== $row && false !== strpos( $row, 'value="mailhouse_central_convert"' ) && false !== strpos( $row, 'value="Convert tables"' ), substr( $html, 0, 300 ) );
 check( 'in its own form, with its own nonce', 1 === preg_match( '/name="_wpnonce" value="' . preg_quote( wp_create_nonce( 'mailhouse_central_convert' ), '/' ) . '"/', $row ) );
-check( 'with one sentence on what it does and a reminder to back up', false !== strpos( $row, 'switches these 8 Mailhouse tables to InnoDB' ) && false !== strpos( $row, 'no other table in the database is touched' ) && false !== strpos( $row, 'Take a backup of the site first.' ) );
+check( 'with one sentence on what it does and a reminder to back up', false !== strpos( $row, 'switches these 9 Mailhouse tables to InnoDB' ) && false !== strpos( $row, 'no other table in the database is touched' ) && false !== strpos( $row, 'Take a backup of the site first.' ) );
 check( 'and asks once more before it starts', false !== strpos( $row, 'return confirm(' ) && false !== strpos( $row, 'taken a backup' ) );
 check( 'it is not disabled', false === strpos( $row, 'disabled' ) );
 check( 'the form is not inside the connect form', 1 === preg_match( '#mailhouse_central_convert.*?</form>.*?<form[^>]*>\s*<input type="hidden" name="action" value="mailhouse_central_connect"#s', $html ) );
@@ -526,7 +528,7 @@ check( 'the check passes', 'InnoDB' === Mailhouse_Central_Identity::db_engine() 
 check( 'the queue is free again', ! Mailhouse_Tables::converting() && false === get_option( Mailhouse_Tables::CONVERTING ) );
 
 $entry = mht_logged();
-check( 'the connection log says it was converted', 'convert' === $entry['action'] && 'converted' === $entry['outcome'] && 'Converted' === Mailhouse_Central_Log::outcome_label( $entry ) && 0 === strpos( $entry['error'], 'Converted 8 to InnoDB' ) && 'manual' === $entry['trigger'], wp_json_encode( $entry ) );
+check( 'the connection log says it was converted', 'convert' === $entry['action'] && 'converted' === $entry['outcome'] && 'Converted' === Mailhouse_Central_Log::outcome_label( $entry ) && 0 === strpos( $entry['error'], 'Converted 9 to InnoDB' ) && 'manual' === $entry['trigger'], wp_json_encode( $entry ) );
 check( 'and the copy for support has it', false !== strpos( Mailhouse_Central_Log::text(), 'Convert tables to InnoDB: Converted' ) );
 
 $html = mht_render();
@@ -554,12 +556,12 @@ check( 'and says to press again', false !== strpos( $notice['message'], 'press C
 check( 'that table is left as it was', 'MyISAM' === $engines['tags'] );
 check( 'and still works', 2 === (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$t['tags']} WHERE slug LIKE 'mht-%'" ) && false !== $wpdb->insert( $t['tags'], array( 'name' => 'MHT three', 'slug' => 'mht-three', 'created_at' => mailhouse_now() ) ) ); // phpcs:ignore WordPress.DB
 $wpdb->delete( $t['tags'], array( 'slug' => 'mht-three' ) ); // phpcs:ignore WordPress.DB
-check( 'the others were converted all the same', 7 === count( array_keys( $engines, 'InnoDB', true ) ), wp_json_encode( $engines ) );
+check( 'the others were converted all the same', 8 === count( array_keys( $engines, 'InnoDB', true ) ), wp_json_encode( $engines ) );
 check( 'with their rows', array( $counts_before, $data_before ) === mht_snapshot() );
 check( 'the message says which were', false !== strpos( $notice['message'], 'Converted and checked: ' ) && false !== strpos( $notice['message'], $t['subscribers'] ) );
 
 $entry = mht_logged();
-check( 'the log has the failure, with the table first', 'convert' === $entry['action'] && 'failed' === $entry['outcome'] && 0 === strpos( $entry['error'], $t['tags'] . ': Incorrect table definition' ) && false !== strpos( $entry['error'], 'Converted 7 to InnoDB' ), $entry['error'] );
+check( 'the log has the failure, with the table first', 'convert' === $entry['action'] && 'failed' === $entry['outcome'] && 0 === strpos( $entry['error'], $t['tags'] . ': Incorrect table definition' ) && false !== strpos( $entry['error'], 'Converted 8 to InnoDB' ), $entry['error'] );
 check( 'the check still fails, naming only that table', 'MyISAM' === Mailhouse_Central_Identity::db_engine() && 1 === substr_count( Mailhouse_Central_Screen::engine_detail(), '(MyISAM)' ) && false !== strpos( Mailhouse_Central_Screen::engine_detail(), $t['tags'] ) );
 check( 'and the button is there to press again', false !== strpos( mht_render(), 'switches this Mailhouse table to InnoDB' ) );
 check( 'nothing is holding the queue', ! Mailhouse_Tables::converting() );
@@ -581,7 +583,7 @@ Mailhouse_Central_Log::clear();
 
 $outcome = mht_press();
 $steps   = 1;
-check( 'with no time to spare, one table is converted and the browser sent back for more', 0 === strpos( $outcome, 'redirect:' ) && false !== strpos( $outcome, 'action=mailhouse_central_convert' ) && false !== strpos( $outcome, 'continue=1' ) && 7 === count( array_keys( mht_engines(), 'MyISAM', true ) ), $outcome );
+check( 'with no time to spare, one table is converted and the browser sent back for more', 0 === strpos( $outcome, 'redirect:' ) && false !== strpos( $outcome, 'action=mailhouse_central_convert' ) && false !== strpos( $outcome, 'continue=1' ) && 8 === count( array_keys( mht_engines(), 'MyISAM', true ) ), $outcome );
 check( 'the queue stays held in between', Mailhouse_Tables::converting() );
 check( 'nothing is in the log yet', array() === Mailhouse_Central_Log::entries() );
 
@@ -593,10 +595,10 @@ while ( false !== strpos( $outcome, 'continue=1' ) && $steps < 20 ) {
 }
 
 $notice = mht_notice();
-check( 'it took one request per table', 8 === $steps, (string) $steps );
+check( 'it took one request per table', 9 === $steps, (string) $steps );
 check( 'every table is InnoDB, with the same rows', array( 'InnoDB' ) === array_values( array_unique( mht_engines() ) ) && array( $counts_before, $data_before ) === mht_snapshot() );
-check( 'the last request reports on all eight', 'success' === $notice['type'] && 8 === substr_count( $notice['message'], $wpdb->prefix . 'mailhouse_' ), $notice['message'] );
-check( 'with one entry in the log for the lot', 1 === count( Mailhouse_Central_Log::entries() ) && 0 === strpos( mht_logged()['error'], 'Converted 8 to InnoDB' ) );
+check( 'the last request reports on all nine', 'success' === $notice['type'] && 9 === substr_count( $notice['message'], $wpdb->prefix . 'mailhouse_' ), $notice['message'] );
+check( 'with one entry in the log for the lot', 1 === count( Mailhouse_Central_Log::entries() ) && 0 === strpos( mht_logged()['error'], 'Converted 9 to InnoDB' ) );
 check( 'and the queue is free again', ! Mailhouse_Tables::converting() );
 check( 'a continuation without a nonce is refused like any other', 'returned' !== mht_press( null, array( 'continue' => 1 ) ) );
 remove_filter( 'mailhouse_convert_budget', '__return_zero' );

@@ -39,6 +39,7 @@ class Mailhouse_Central_Screen {
 		add_action( 'admin_post_mailhouse_central_compare', array( $this, 'compare' ) );
 		add_action( 'admin_post_mailhouse_central_log_clear', array( $this, 'clear_log' ) );
 		add_action( 'admin_post_mailhouse_central_convert', array( $this, 'convert' ) );
+		add_action( 'admin_post_mailhouse_central_lists', array( $this, 'lists' ) );
 	}
 
 	/**
@@ -701,11 +702,44 @@ class Mailhouse_Central_Screen {
 			$this->render_connection( $state );
 		}
 
+		// Whether the centre may send to its Central lists through this site:
+		// set here before connecting, too.
+		$this->render_lists_switch();
+
 		$this->render_log();
 	}
 
 	/**
 	 * Forget the connection log.
+	 *
+	 * @return void
+	 */
+	public function lists() {
+		$this->guard( 'mailhouse_central_lists' );
+
+		if ( Mailhouse_Central_Lists::refused_in_config() ) {
+			$this->finish( 'error', __( 'Sending to Central lists is turned off in wp-config.php (MAILHOUSE_CENTRAL_NO_LISTS), and can only be turned on there.', 'mailhouse' ) );
+		}
+
+		$allow   = isset( $_POST['allow'] ) && 'yes' === sanitize_key( wp_unslash( $_POST['allow'] ) ); // phpcs:ignore WordPress.Security.NonceVerification.Missing -- checked by guard().
+		$stopped = Mailhouse_Central_Lists::set_allowed( $allow );
+
+		// The centre hears at once, rather than at the next report.
+		Mailhouse_Central::heartbeat();
+
+		$this->finish(
+			'success',
+			$allow
+				? __( 'The centre may send campaigns to people on its Central lists through this site.', 'mailhouse' )
+				: ( $stopped
+					/* translators: %d: a number of campaigns. */
+					? sprintf( _n( 'Turned off. %d campaign to a Central list was called off; what had been sent stays sent.', 'Turned off. %d campaigns to Central lists were called off; what had been sent stays sent.', $stopped, 'mailhouse' ), $stopped )
+					: __( 'Turned off. The centre will not offer this site for campaigns to its Central lists.', 'mailhouse' ) )
+		);
+	}
+
+	/**
+	 * Clear the connection log.
 	 *
 	 * @return void
 	 */
@@ -987,6 +1021,7 @@ class Mailhouse_Central_Screen {
 				? sprintf( __( 'not kept: %s', 'mailhouse' ), $state['template_error'] )
 				: $this->when( $state['template_published_at'] ),
 			__( 'Newsletters sent for the centre', 'mailhouse' ) => $this->campaigns(),
+			__( 'Campaigns to Central lists', 'mailhouse' ) => $this->lists_state(),
 			__( 'What became of each message', 'mailhouse' ) => Mailhouse_Central_Delivery::summary(),
 			/* translators: %s: key fingerprint. */
 			__( 'This site’s key', 'mailhouse' )         => sprintf( __( '%s (the private half never leaves this site)', 'mailhouse' ), $state['key_id'] ),
@@ -1023,6 +1058,66 @@ class Mailhouse_Central_Screen {
 		<p class="description" style="max-width:60em">
 			<?php esc_html_e( 'Disconnecting removes this site’s key and stops everything the connector does. Subscribers, tags, campaigns and mail settings are not touched. The website’s history stays at the centre, and it can be connected again with a new token.', 'mailhouse' ); ?>
 		</p>
+		<?php
+	}
+
+	/**
+	 * Whether this site sends to the centre's Central lists, in a line.
+	 *
+	 * @return string
+	 */
+	protected function lists_state() {
+		if ( ! Mailhouse_Central_Lists::allowed() ) {
+			return Mailhouse_Central_Lists::refused_in_config()
+				? __( 'refused: switched off in wp-config.php (MAILHOUSE_CENTRAL_NO_LISTS)', 'mailhouse' )
+				: __( 'refused by this site', 'mailhouse' );
+		}
+
+		if ( ! Mailhouse_Central_Commands::accepting() ) {
+			return __( 'not offered: this site takes no requests from the centre', 'mailhouse' );
+		}
+
+		if ( ! Mailhouse_Central_Lists::lists_ready() ) {
+			return __( 'not offered: this site’s tables are not ready for it yet', 'mailhouse' );
+		}
+
+		$held = Mailhouse_Central_Lists::held_count();
+
+		return $held
+			/* translators: %s: a number of people. */
+			? sprintf( __( 'allowed; holding the details of %s people for campaigns not yet finished', 'mailhouse' ), number_format_i18n( $held ) )
+			: __( 'allowed', 'mailhouse' );
+	}
+
+	/**
+	 * The switch for campaigns to Central lists, with what it means.
+	 *
+	 * @return void
+	 */
+	protected function render_lists_switch() {
+		$allowed = Mailhouse_Central_Lists::allowed();
+
+		echo '<h3>' . esc_html__( 'Campaigns to Central lists', 'mailhouse' ) . '</h3>';
+		echo '<p class="description" style="max-width:60em">' . esc_html__( 'Mailhouse Central keeps lists of people who are on no website’s list. It can send a campaign to one of them through this site: in this site’s template, from its campaign address, by its own mail setup. Those people do not become this site’s subscribers and get nothing else from it. Their link to unsubscribe is the centre’s, and this site keeps what it was given about them only until the campaign is over and reported. Anybody this site holds as unsubscribed or bounced is not written to.', 'mailhouse' ) . '</p>';
+
+		if ( Mailhouse_Central_Lists::refused_in_config() ) {
+			echo '<p>' . esc_html__( 'Turned off in wp-config.php (MAILHOUSE_CENTRAL_NO_LISTS).', 'mailhouse' ) . '</p>';
+
+			return;
+		}
+		?>
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+			<input type="hidden" name="action" value="mailhouse_central_lists" />
+			<input type="hidden" name="allow" value="<?php echo esc_attr( $allowed ? 'no' : 'yes' ); ?>" />
+			<?php wp_nonce_field( 'mailhouse_central_lists' ); ?>
+			<p>
+				<strong><?php echo esc_html( $allowed ? __( 'Allowed.', 'mailhouse' ) : __( 'Refused.', 'mailhouse' ) ); ?></strong>
+				<?php submit_button( $allowed ? __( 'Refuse campaigns to Central lists', 'mailhouse' ) : __( 'Allow campaigns to Central lists', 'mailhouse' ), 'secondary', 'submit', false ); ?>
+			</p>
+			<?php if ( $allowed ) : ?>
+				<p class="description"><?php esc_html_e( 'Refusing calls off any such campaign this site holds and has not finished sending.', 'mailhouse' ); ?></p>
+			<?php endif; ?>
+		</form>
 		<?php
 	}
 

@@ -779,6 +779,24 @@ turn it on.
 
 New installs create their tables as InnoDB wherever the server has it.
 
+### Campaigns to Central lists
+
+Mailhouse Central can keep lists of people who are on no website's list, and
+send a campaign to one of them through this site: in this site's template,
+from its campaign address, by its own mail setup. Those people are not added
+to this site's subscribers and get nothing else from it. Their unsubscribe
+link is the centre's, and takes them off that list whichever website sent the
+message. Anybody this site holds as unsubscribed or bounced is skipped.
+
+Settings → Central → **Campaigns to Central lists** shows whether this is
+allowed (it is, unless refused) and how many people's details the site holds
+for campaigns not yet finished; those are deleted once a campaign is over and
+the centre has been told what became of each message. **Refuse campaigns to
+Central lists** turns it off and calls off any such campaign not finished.
+`define( 'MAILHOUSE_CENTRAL_NO_LISTS', true );` in wp-config.php refuses it
+where the screen cannot change it. The site must also take requests from the
+centre for any of this.
+
 ### The Central connection log
 
 **Settings → Central**, at the bottom, whether or not the site is connected.

@@ -204,6 +204,21 @@ class Mailhouse_Central_Campaigns {
 	 * @return array array( status, result ).
 	 */
 	public static function prepare( array $payload ) {
+		return self::take_in( $payload, 'site', '' );
+	}
+
+	/**
+	 * Take a campaign in, for this site's own subscribers (`site`) or for
+	 * people on a Central list (`list`, Mailhouse_Central_Lists). The
+	 * checks and the record are the same; what differs is where its
+	 * recipients are fetched from, and who they are.
+	 *
+	 * @param array  $payload   Decoded payload.
+	 * @param string $kind      `site` or `list`.
+	 * @param string $list_name The Central list's name, for the record.
+	 * @return array array( status, result ).
+	 */
+	protected static function take_in( array $payload, $kind, $list_name ) {
 		global $wpdb;
 
 		$text = static function ( $key ) use ( $payload ) {
@@ -303,6 +318,8 @@ class Mailhouse_Central_Campaigns {
 				'deadline_at'     => gmdate( 'Y-m-d H:i:s', $deadline ),
 				'state'           => 'preparing',
 				'unknown'         => '{}',
+				'kind'            => 'list' === $kind ? 'list' : 'site',
+				'list_name'       => substr( (string) $list_name, 0, 191 ),
 				'created_at'      => $now,
 				'updated_at'      => $now,
 			)
@@ -327,7 +344,7 @@ class Mailhouse_Central_Campaigns {
 				'post_type'    => Mailhouse_Emails::POST_TYPE,
 				'post_status'  => 'publish',
 				'post_title'   => '' !== $name ? $name : $subject,
-				'post_content' => self::record_text(),
+				'post_content' => 'list' === $kind ? Mailhouse_Central_Lists::record_text_for( $list_name ) : self::record_text(),
 			),
 			true
 		);
@@ -667,6 +684,10 @@ class Mailhouse_Central_Campaigns {
 				self::set( (int) $row->id, array( 'state' => 'completed' ) );
 			}
 		}
+
+		// What this site was given about people on a Central list goes once
+		// their campaign is over and the centre has been told everything.
+		Mailhouse_Central_Lists::forget_finished();
 	}
 
 	/**
@@ -789,6 +810,12 @@ class Mailhouse_Central_Campaigns {
 	 */
 	protected static function fetch( $row, $deadline ) {
 		global $wpdb;
+
+		// People on a Central list: fetched with what is needed to write to
+		// them, since this site does not hold them.
+		if ( isset( $row->kind ) && 'list' === $row->kind ) {
+			return Mailhouse_Central_Lists::fetch_list( $row, $deadline );
+		}
 
 		$queue       = Mailhouse_Queue::table();
 		$subscribers = Mailhouse_Subscribers::table();
@@ -1826,7 +1853,12 @@ class Mailhouse_Central_Campaigns {
 						'job_id' => $job,
 						'type'   => 'skipped',
 						'at'     => self::at(),
-						'reason' => 'not_subscribed',
+						// For somebody on a Central list: this site holds them as
+						// unsubscribed or bounced, or what it was given is not
+						// one address (Mailhouse_Central_Lists).
+						'reason' => Mailhouse_Central_Lists::OPTED_OUT === (string) $item->error_class
+							? 'opted_out_here'
+							: ( Mailhouse_Central_Lists::NOT_AN_ADDRESS === (string) $item->error_class ? 'not_held' : 'not_subscribed' ),
 					);
 					break;
 
@@ -2131,6 +2163,12 @@ class Mailhouse_Central_Campaigns {
 
 		$status = isset( $body['status'] ) && is_string( $body['status'] ) ? $body['status'] : '';
 
+		// A campaign to a Central list: messages the centre asks this site
+		// not to send, said with every answer, for a site it cannot ask.
+		if ( ! $gone && isset( $row->kind ) && 'list' === $row->kind && isset( $body['withdrawn'] ) && is_array( $body['withdrawn'] ) ) {
+			Mailhouse_Central_Lists::withdraw_jobs( $row, $body['withdrawn'], false );
+		}
+
 		// Told. Each message only if it is as it was when it was read.
 		self::mark( $items, $gone ? self::REPORTED_NOBODY : self::REPORTED_DONE );
 
@@ -2334,7 +2372,18 @@ class Mailhouse_Central_Campaigns {
 		$row = self::for_post( $post->ID );
 
 		echo '<div class="notice notice-info inline"><p><strong>' . esc_html__( 'Sent for Mailhouse Central.', 'mailhouse' ) . '</strong> ';
-		echo esc_html__( 'This newsletter was written there and is sent by this site, in this site’s template, to this site’s own subscribers. It cannot be edited here. You can pause it or call it off.', 'mailhouse' );
+
+		if ( $row && isset( $row->kind ) && 'list' === $row->kind ) {
+			echo esc_html(
+				sprintf(
+					/* translators: %s: the name of a list kept by Mailhouse Central. */
+					__( 'This newsletter was written there and is sent by this site, in this site’s template and from its address, to the people on the Central list “%s”. They are not this site’s subscribers: this site keeps what it was given about them only while it sends and reports, and their unsubscribe link is the centre’s. It cannot be edited here. You can pause it or call it off.', 'mailhouse' ),
+					(string) $row->list_name
+				)
+			);
+		} else {
+			echo esc_html__( 'This newsletter was written there and is sent by this site, in this site’s template, to this site’s own subscribers. It cannot be edited here. You can pause it or call it off.', 'mailhouse' );
+		}
 
 		if ( $row && '' !== (string) $row->error ) {
 			echo ' ' . esc_html( (string) $row->error );
