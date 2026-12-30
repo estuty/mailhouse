@@ -405,15 +405,17 @@ class Mailhouse_Admin {
 
 			$what = $missing['refused_at']
 				? sprintf(
-					/* translators: 1: provider name, 2: how long ago. */
-					__( 'Mailhouse is turning away bounce and complaint reports from %1$s (the last one %2$s ago), because no %1$s signing key is set.', 'mailhouse' ),
+					/* translators: 1: provider name, 2: how long ago, 3: what is missing, e.g. "signing key". */
+					__( 'Mailhouse is turning away bounce and complaint reports from %1$s (the last one %2$s ago), because no %1$s %3$s is set.', 'mailhouse' ),
 					$missing['label'],
-					human_time_diff( $missing['refused_at'] )
+					human_time_diff( $missing['refused_at'] ),
+					$missing['noun']
 				)
 				: sprintf(
-					/* translators: %s: provider name. */
-					__( 'If %1$s sends bounce and complaint reports to this site, they are turned away until its signing key is set.', 'mailhouse' ),
-					$missing['label']
+					/* translators: 1: provider name, 2: what is missing, e.g. "signing key". */
+					__( 'If %1$s sends bounce and complaint reports to this site, they are turned away until its %2$s is set.', 'mailhouse' ),
+					$missing['label'],
+					$missing['noun']
 				);
 
 			printf(
@@ -422,7 +424,7 @@ class Mailhouse_Admin {
 				esc_html( $what ),
 				esc_html__( 'Without it, anyone who learns the callback URL could mark your subscribers as bounced, so unsigned reports are no longer accepted. Until it is set, bounced addresses stay on the list.', 'mailhouse' ),
 				esc_url( mailhouse_admin_url( 'settings', array( 'tab' => 'log' ) ) ),
-				esc_html__( 'Set the signing key', 'mailhouse' )
+				esc_html( sprintf( /* translators: what is missing, e.g. "signing key". */ __( 'Set the %s', 'mailhouse' ), $missing['noun'] ) )
 			);
 		}
 

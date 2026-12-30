@@ -306,9 +306,9 @@ class Mailhouse_Dashboard {
 		foreach ( Mailhouse_Webhooks::missing_signing_keys() as $missing ) {
 			$items[] = array(
 				'level' => $missing['refused_at'] ? 'error' : 'warning',
-				/* translators: %s: provider name. */
-				'text'  => sprintf( __( 'Bounce reports from %s are turned away until its signing key is set.', 'mailhouse' ), $missing['label'] ),
-				'link'  => array( __( 'Set the signing key', 'mailhouse' ), mailhouse_admin_url( 'settings', array( 'tab' => 'log' ) ) ),
+				/* translators: 1: provider name, 2: what is missing, e.g. "signing key". */
+				'text'  => sprintf( __( 'Bounce reports from %1$s are turned away until its %2$s is set.', 'mailhouse' ), $missing['label'], $missing['noun'] ),
+				'link'  => array( sprintf( /* translators: what is missing, e.g. "signing key". */ __( 'Set the %s', 'mailhouse' ), $missing['noun'] ), mailhouse_admin_url( 'settings', array( 'tab' => 'log' ) ) ),
 			);
 		}
 

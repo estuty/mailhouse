@@ -27,7 +27,7 @@ SMTP plugin, and the seam between them is where sites quietly break.
 * Resend a failed message, or get an email when delivery starts failing.
 * Credentials encrypted at rest, or defined as constants in wp-config.php.
 * A test send that reports exactly what came back.
-* Bounce and complaint callbacks, so dead addresses retire themselves.
+* Bounce and complaint callbacks from SendGrid, Mailgun, Brevo, Postmark, Resend, Amazon SES, Bird, SparkPost, MailChannels, Mailjet and Mailchimp Transactional, so dead addresses retire themselves.
 
 **Newsletter**
 
@@ -125,6 +125,31 @@ Advanced before uninstalling.
 4. Writing a broadcast, with recipients and merge tags alongside.
 
 == Changelog ==
+
+= Unreleased =
+No schema change.
+
+* Added: bounce and complaint handling for Amazon SES (through Amazon SNS),
+  Bird, SparkPost, MailChannels, Mailjet and Mailchimp Transactional (Mandrill).
+  Each has its own endpoint under Settings, Log & alerts, Bounces and
+  complaints. A hard bounce retires the address, a soft bounce counts towards
+  the limit, a complaint unsubscribes and a delivery clears the count, as for
+  the other providers. Blocks that are not the address's fault (spam filters,
+  content, policy, a refused relay) change nothing. A provider refusing to
+  send to an address on its own suppression list is read by its reason.
+* Added: signatures are checked for every provider that offers one, and its
+  reports refused until it is set up: Bird (its signing secret), Mailchimp
+  Transactional (its webhook key) and Amazon SES (Amazon's certificate, plus
+  the SNS topic, which must be named). The SNS subscription is confirmed by
+  itself, only for a named topic and only at an SNS address. MailChannels
+  signs with its own published key, checked with no setting. Mailjet and
+  SparkPost cannot sign and rely on the URL key.
+* Added: a site sending by SMTP to one of these providers' servers is shown
+  that provider's endpoint and keys. MailChannels does not report mail sent
+  by SMTP, and the settings and status page say so.
+* Changed: the SES, Mailjet, SparkPost and Mailchimp Transactional transports
+  now show their bounce endpoint. Brevo, Mailgun, Postmark, Resend and
+  SendGrid behave as before.
 
 = 1.12.1 (2026-12-29) =
 No schema change.

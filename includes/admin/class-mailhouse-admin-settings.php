@@ -486,6 +486,27 @@ class Mailhouse_Admin_Settings {
 								'type'        => 'text',
 								'description' => __( 'Required for SendGrid bounce reports. Turn on "Signed Event Webhook" in SendGrid (Settings -> Mail Settings -> Event Webhook), then paste the public key it shows. Not a secret, so it is stored as it is. Without it, SendGrid callbacks are refused.', 'mailhouse' ),
 							),
+							'webhook_ses_topic'           => array(
+								'label'       => __( 'Amazon SES: SNS topic ARN', 'mailhouse' ),
+								'type'        => 'text',
+								'placeholder' => 'arn:aws:sns:us-east-1:123456789012:mailhouse-bounces',
+								'description' => __( 'Required for Amazon SES bounce reports. The ARN of the SNS topic SES publishes to (Amazon SNS -> Topics); several can be given, separated by commas. Amazon signs every message, but any AWS account can sign messages for its own topic, so only the topics named here are believed. Without it, SES callbacks are refused.', 'mailhouse' ),
+							),
+							'webhook_bird_secret'         => array(
+								'label'       => __( 'Bird signing secret', 'mailhouse' ),
+								'type'        => 'password',
+								'description' => __( 'Required for Bird bounce reports. The whsec_... value Bird shows once, when you create the webhook. Without it, Bird callbacks are refused.', 'mailhouse' ),
+							),
+							'webhook_mandrill_key'        => array(
+								'label'       => __( 'Mailchimp Transactional webhook key', 'mailhouse' ),
+								'type'        => 'password',
+								'description' => __( 'Required for Mailchimp Transactional (Mandrill) bounce reports. Shown beside the webhook under Settings -> Webhooks once you have added it. Without it, Mandrill callbacks are refused.', 'mailhouse' ),
+							),
+							'webhook_mailchannels_handle' => array(
+								'label'       => __( 'MailChannels account ID', 'mailhouse' ),
+								'type'        => 'text',
+								'description' => __( 'Optional. MailChannels signs every report itself, so nothing is needed to check them. Give your account ID (its customer handle) and reports for any other MailChannels account are ignored too.', 'mailhouse' ),
+							),
 						),
 					),
 				),
@@ -1141,6 +1162,17 @@ class Mailhouse_Admin_Settings {
 		$streams   = Mailhouse_Webhooks::active_providers();
 		$providers = Mailhouse_Webhooks::providers();
 
+		// The providers reached by SMTP rather than through their own transport.
+		$smtp_streams = array();
+
+		if ( in_array( 'smtp', array( (string) mailhouse_option( 'mailer', 'php' ), (string) mailhouse_option( 'campaign_mailer', '' ) ), true ) ) {
+			$via = Mailhouse_Webhooks::smtp_reporter( (string) mailhouse_option( 'smtp_host', '' ) );
+
+			if ( '' !== $via ) {
+				$smtp_streams[ $via ] = true;
+			}
+		}
+
 		if ( $streams ) {
 			foreach ( $streams as $id => $label ) {
 				printf(
@@ -1160,11 +1192,21 @@ class Mailhouse_Admin_Settings {
 					esc_attr( $id ),
 					esc_attr( Mailhouse_Webhooks::url( $id ) )
 				);
+
+				// Sent to this provider's own server by SMTP: say what it
+				// does and does not report on that way.
+				if ( isset( $smtp_streams[ $id ] ) && '' !== Mailhouse_Webhooks::smtp_note( $id ) ) {
+					printf(
+						'<p class="description"%s>%s</p>',
+						'no' === Mailhouse_Webhooks::smtp_coverage( $id ) ? ' style="color:#b32d2e"' : '',
+						esc_html( Mailhouse_Webhooks::smtp_note( $id ) )
+					);
+				}
 			}
 		} else {
 			printf(
 				'<p class="description">%s</p>',
-				esc_html__( 'Neither transport in use can report bounces -- SMTP and PHP mail have no callbacks. Switch to a mail API to get them, or watch for failures in the log instead.', 'mailhouse' )
+				esc_html__( 'Neither transport in use can report bounces -- PHP mail, and an SMTP server that is not one of the providers listed below, have no callbacks. Switch to a mail API (or to the SMTP server of a provider that reports back) to get them, or watch for failures in the log instead.', 'mailhouse' )
 			);
 		}
 
@@ -1194,7 +1236,7 @@ class Mailhouse_Admin_Settings {
 
 		printf(
 			'<p class="description">%s</p>',
-			esc_html__( 'The key in the URL is the first check. Mailgun, Resend and SendGrid can also sign what they send, and for those the signing key below is required: their callbacks are refused until it is set, because otherwise anyone who learns this URL could mark your subscribers as bounced.', 'mailhouse' )
+			esc_html__( 'The key in the URL is the first check. Mailgun, Resend, SendGrid, Bird and Mailchimp Transactional can also sign what they send, and for those the signing key below is required: their callbacks are refused until it is set, because otherwise anyone who learns this URL could mark your subscribers as bounced. Amazon SES reports are signed by Amazon and need the SNS topic named below; MailChannels signs with its own published key, which is checked without any setting. Brevo, Postmark, Mailjet and SparkPost cannot sign, and rely on the URL key alone.', 'mailhouse' )
 		);
 	}
 

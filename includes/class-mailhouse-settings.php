@@ -48,6 +48,8 @@ class Mailhouse_Settings {
 		'mandrill_key',
 		'webhook_mailgun_key',
 		'webhook_resend_secret',
+		'webhook_bird_secret',
+		'webhook_mandrill_key',
 		'captcha_secret',
 		// This site's signing key for Mailhouse Central. Never on a form.
 		'central_private_key',
@@ -123,6 +125,10 @@ class Mailhouse_Settings {
 			'webhook_mailgun_key'   => '',
 			'webhook_resend_secret' => '',
 			'webhook_sendgrid_key'  => '',
+			'webhook_ses_topic'     => '',
+			'webhook_bird_secret'   => '',
+			'webhook_mandrill_key'  => '',
+			'webhook_mailchannels_handle' => '',
 			'soft_bounce_limit'     => 3,
 
 			// List and opt-in.

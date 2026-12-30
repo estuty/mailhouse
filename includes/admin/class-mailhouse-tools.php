@@ -298,9 +298,34 @@ class Mailhouse_Tools {
 		$parts = array();
 
 		foreach ( $streams as $id => $label ) {
+			// Reached by SMTP rather than through a transport of its own, and
+			// a provider that does not report on SMTP mail: nothing will call.
+			$by_smtp = ! in_array( $id, array( (string) mailhouse_option( 'mailer', 'php' ), (string) mailhouse_option( 'campaign_mailer', '' ) ), true );
+
+			if ( $by_smtp && 'no' === Mailhouse_Webhooks::smtp_coverage( $id ) ) {
+				/* translators: %s: provider name. */
+				$parts[] = sprintf( __( '%s does not report on mail sent by SMTP', 'mailhouse' ), $label );
+				continue;
+			}
+
+			if ( in_array( $id, Mailhouse_Webhooks::SIGNED_BY_PROVIDER, true ) ) {
+				/* translators: %s: provider name. */
+				$parts[] = sprintf( __( '%s ready, signature checking on', 'mailhouse' ), $label );
+				continue;
+			}
+
 			if ( ! isset( Mailhouse_Webhooks::SIGNED[ $id ] ) ) {
 				/* translators: %s: provider name. */
 				$parts[] = sprintf( __( '%s ready (cannot sign callbacks)', 'mailhouse' ), $label );
+				continue;
+			}
+
+			if ( 'ses' === $id ) {
+				$parts[] = Mailhouse_Webhooks::has_signing_key( $id )
+					/* translators: %s: provider name. */
+					? sprintf( __( '%s ready, signature checking on', 'mailhouse' ), $label )
+					/* translators: %s: provider name. */
+					: sprintf( __( '%s NOT ready: no SNS topic ARN set, callbacks are refused', 'mailhouse' ), $label );
 				continue;
 			}
 
